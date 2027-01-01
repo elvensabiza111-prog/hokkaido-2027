@@ -10,12 +10,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link id="leaflet-css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'">
   <link rel="stylesheet" href="css/style.css">
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 </head>
 <body>
   <div id="fileWarn" class="file-warn hidden">
-    ⚠️ 你正直接以檔案（<code>file://</code>）開啟，瀏覽器會封鎖程式模組。請雙擊資料夾入面嘅 <b>start.bat</b> 喺本機預覽，或者部署上免費網站（見 README.md）。
+    ⚠️ 你正直接以檔案（<code>file://</code>）開啟，瀏覽器會封鎖程式模組。請雙擊資料夾入面嘅 <b>start.bat</b> 喺本機預覽，或者打開已發佈嘅 GitHub Pages 網址。
   </div>
   <script>if (location.protocol === 'file:') document.getElementById('fileWarn').classList.remove('hidden');</script>
 
@@ -29,21 +30,23 @@
     </div>
     <div class="top-actions">
       <div id="presence" class="presence"></div>
-      <button id="syncBadge" class="sync-badge" data-action="open-settings" title="設定多人雲端同步與 Google Maps">連線中…</button>
-      <button class="gear-btn" data-action="open-settings" title="設定 Google Maps 與多人同步">⚙️</button>
+      <button id="syncBadge" class="sync-badge" data-action="open-settings" title="雲端同步設定">連線中…</button>
+      <button class="gear-btn" data-action="open-settings" title="同步與地圖設定">⚙️</button>
       <button id="meBtn" class="me-btn" title="更改名稱"><span id="meAvatar" class="avatar">?</span><span id="meName" class="me-name">訪客</span></button>
     </div>
   </header>
 
-  <section id="mapWrap" class="map-wrap size-m">
+  <section id="mapWrap" class="map-wrap size-m engine-leaflet">
     <div id="map"></div>
     <div id="mapFallback" class="map-fallback hidden"></div>
     <div id="mapSummary" class="map-summary"></div>
-    <div id="mapEngineBadge" class="map-engine-badge hidden"></div>
+    <div id="mapStyleBar" class="map-style-bar">
+      <button type="button" id="mapStyleBtn" data-action="cycle-map-style" title="切換免費地圖樣式">🗺️ 標準街道</button>
+    </div>
     <div class="map-controls">
       <button id="mapAllBtn" title="顯示全部 8 日路線">🗾<span>全部</span></button>
       <button id="mapFitBtn" title="置中顯示全部地點">🎯<span>置中</span></button>
-      <a id="mapNavBtn" class="map-ctrl-link" href="#" target="_blank" rel="noopener" title="用 Google Maps 開啟今日整日路線">🧭<span>導航</span></a>
+      <a id="mapNavBtn" class="map-ctrl-link" href="#" target="_blank" rel="noopener" title="用手機 Google Maps 開啟今日多站路線">🧭<span>GMap</span></a>
       <button id="mapSizeBtn" title="切換地圖高度">↕️<span>大小</span></button>
     </div>
   </section>
