@@ -83,13 +83,19 @@ async function copyText(text) {
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('📋 已複製'); }
 }
 
-// Google Maps 連結
-const pt = (s) => (hasLL(s) ? `${s.lat},${s.lng}` : enc(s.name));
-const gPlace = (s) => s.placeId
-  ? `https://www.google.com/maps/search/?api=1&query=${enc(s.name)}&query_place_id=${s.placeId}`
-  : `https://www.google.com/maps/search/?api=1&query=${hasLL(s) ? `${s.lat},${s.lng}` : enc(s.name)}`;
-const gDir = (a, b, mode) => `https://www.google.com/maps/dir/?api=1&origin=${pt(a)}&destination=${pt(b)}&travelmode=${(MODES[mode] || MODES.walk).gm}`
-  + (a.placeId ? `&origin_place_id=${a.placeId}` : '') + (b.placeId ? `&destination_place_id=${b.placeId}` : '');
+// Google Maps 手機 App 一鍵搜尋 / 路線導航連結（無需任何 API Key，手機會自動打開 Google Maps App！）
+const pt = (s) => (hasLL(s) ? `${s.lat},${s.lng}` : enc(`${s.name} 北海道`));
+const gPlace = (s) => {
+  if (hasLL(s) && /airbnb|民宿|地圖位置/i.test(s.name || '')) {
+    return `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
+  }
+  const q = /北海道|札幌|小樽|洞爺|登別|千歲|函館|旭川|富良野/i.test(s.name || '') ? s.name : `${s.name} 北海道`;
+  return `https://www.google.com/maps/search/?api=1&query=${enc(q)}`;
+};
+const gDir = (a, b, mode = 'transit') =>
+  `https://www.google.com/maps/dir/?api=1&origin=${pt(a)}&destination=${pt(b)}&travelmode=${(MODES[mode] || MODES.transit).gm}`;
+const gFromHere = (s, mode = 'transit') =>
+  `https://www.google.com/maps/dir/?api=1&destination=${pt(s)}&travelmode=${(MODES[mode] || MODES.transit).gm}`;
 function gDay(list) {
   const l = list.filter((s) => hasLL(s) || s.name);
   if (l.length < 2) return l[0] ? gPlace(l[0]) : 'https://www.google.com/maps/@43.0,141.2,8z';
@@ -384,7 +390,7 @@ function renderDayStrip() {
 
 function segHtml(r) {
   const g = r.seg, s = r.s;
-  const src = { api: '', est: '<em title="Google 唔提供日本公共交通班次，按車程估算；撳「路線↗」睇準確班次">估算</em>', rough: '<em title="按直線距離估算">約</em>', manual: '<em class="man" title="手動輸入">手動</em>', same: '', none: '' }[g.source];
+  const src = { api: '', est: '<em title="按車程估算；撳右邊用手機 Google Maps 睇實時交通同班次">估算</em>', rough: '<em title="按距離估算">約</em>', manual: '<em class="man" title="手動輸入">手動</em>', same: '', none: '' }[g.source];
   return `<div class="seg" style="--m:${g.M.color}">
     <div class="seg-line"></div>
     <div class="seg-body">
@@ -394,7 +400,7 @@ function segHtml(r) {
       <button class="seg-time" data-action="seg-time" data-id="${s.id}" title="撳一下手動設定交通時間">
         🕒 <b>${g.same ? '同一地點' : g.source === 'none' ? '未知' : fmtDur(g.min)}</b>${g.km ? ` · ${g.km < 1 ? Math.round(g.km * 1000) + 'm' : g.km.toFixed(1) + 'km'}` : ''} ${src}
       </button>
-      ${!g.same ? `<a class="seg-link" href="${gDir(g.from, s, g.mode)}" target="_blank" rel="noopener">路線↗</a>` : ''}
+      ${!g.same ? `<a class="seg-gmap" href="${gDir(g.from, s, g.mode)}" target="_blank" rel="noopener" title="自動打開手機 Google Maps 查路線及選擇交通工具">🗺️ Google Maps 查路線↗</a>` : ''}
       ${r.wait >= 1 ? `<span class="wait">⏳ 等 ${fmtDur(r.wait)}</span>` : ''}
     </div>
   </div>`;
@@ -449,11 +455,12 @@ function stopHtml(r, rows, { nowId, nextId, sunset }) {
         <button class="like mini ${liked ? 'on' : ''}" data-action="like" data-id="${s.id}" title="${esc((s.likes || []).join('、'))}">👍 ${(s.likes || []).length || ''}</button>
       </div>
       <div class="stop-actions">
+        <a class="act-go" href="${gFromHere(s, 'transit')}" target="_blank" rel="noopener" title="從手機目前位置開 Google Maps 導航過去">🚀<span>現在去</span></a>
+        <a href="${gPlace(s)}" target="_blank" rel="noopener" title="喺 Google Maps 睇評分、相片同營業時間">🔍<span>GMap</span></a>
         <button data-action="edit-stop" data-id="${s.id}" title="編輯">✏️<span>編輯</span></button>
         <button data-action="add-comment" data-id="${s.id}" title="加朋友想法 / 留言">💬<span>留言</span></button>
         <button data-action="add-item" data-stop="${s.id}" title="加想買嘅嘢">🛍️<span>想買</span></button>
         <button data-action="insert-after" data-id="${s.id}" title="喺呢站後面插入新地點">➕<span>插入</span></button>
-        <a href="${gPlace(s)}" target="_blank" rel="noopener" title="喺 Google Maps 開">🧭<span>地圖</span></a>
         <button data-action="stop-up" data-id="${s.id}" title="上移" ${first ? 'disabled' : ''}>↑</button>
         <button data-action="stop-down" data-id="${s.id}" title="下移" ${last ? 'disabled' : ''}>↓</button>
         <button data-action="to-pool" data-id="${s.id}" title="移去想去清單">💡</button>
@@ -469,6 +476,7 @@ const itemChip = (it) => `<label class="chip-item ${it.done ? 'done' : ''}" titl
 
 function renderDaySummary(day, rows) {
   if (!rows.length) { $('#daySummary').innerHTML = ''; return; }
+  const segRows = rows.filter((r) => r.seg && !r.seg.same);
   const segs = rows.filter((r) => r.seg).map((r) => r.seg);
   const travel = segs.reduce((a, g) => a + (g.min || 0), 0);
   const km = segs.reduce((a, g) => a + (g.km || 0), 0);
@@ -479,6 +487,7 @@ function renderDaySummary(day, rows) {
   const endT = rows[rows.length - 1].depart;
   const lates = rows.filter((r) => r.late > 0).length;
   const di = dayIndex(day.id);
+  const stopOpts = rows.map((r) => `<option value="${r.s.id}">#${r.i + 1} ${esc(r.s.name)}</option>`).join('');
   $('#daySummary').innerHTML = `
   <div class="summary">
     <h3>📊 Day ${di + 1} 行程路線總結</h3>
@@ -494,12 +503,60 @@ function renderDaySummary(day, rows) {
     <ol class="route-text">
       ${rows.map((r) => `${r.seg ? `<li class="rt-seg">${r.seg.M.icon} ${r.seg.same ? '—' : fmtDur(r.seg.min)}</li>` : ''}<li><b>${fmtT(r.arrive)}</b> ${(CATS[r.s.category] || CATS.other).icon} ${esc(r.s.name)}</li>`).join('')}
     </ol>
+
+    <div class="gmap-hub">
+      <div class="gmap-hub-head">
+        <h4>📱 一鍵手機開 Google Maps 查路線 / 選交通工具</h4>
+        <small>撳掣即自動打開手機 Google Maps App，即睇實時 JR、地鐵、巴士班次、步行同的士路線！</small>
+      </div>
+      ${segRows.length ? `<div class="gmap-legs">${segRows.map((r) => `
+        <div class="gmap-leg">
+          <div class="gmap-leg-name"><span class="leg-badge">${r.i}→${r.i + 1}</span> ${esc(r.seg.from.name)} <b>→</b> ${esc(r.s.name)}</div>
+          <div class="gmap-leg-btns">
+            <a class="gm-btn transit" href="${gDir(r.seg.from, r.s, 'transit')}" target="_blank" rel="noopener">🚇 電車/巴士</a>
+            <a class="gm-btn walk" href="${gDir(r.seg.from, r.s, 'walk')}" target="_blank" rel="noopener">🚶 步行</a>
+            <a class="gm-btn drive" href="${gDir(r.seg.from, r.s, 'taxi')}" target="_blank" rel="noopener">🚕 駕車</a>
+          </div>
+        </div>`).join('')}</div>` : ''}
+      <div class="gmap-custom">
+        <div class="gmap-custom-title">🔎 自訂查詢（支援由你而家手機位置出發）</div>
+        <div class="gmap-custom-row">
+          <select id="gmFrom" aria-label="出發地"><option value="__HERE__">📍 我目前位置 (手機 GPS)</option>${stopOpts}</select>
+          <span class="gm-arrow">→</span>
+          <select id="gmTo" aria-label="目的地">${stopOpts}</select>
+        </div>
+        <div class="gmap-custom-btns">
+          <a id="gmGoTransit" class="gm-btn transit big" href="#" target="_blank" rel="noopener">🚇 Google Maps 查電車/巴士</a>
+          <a id="gmGoWalk" class="gm-btn walk big" href="#" target="_blank" rel="noopener">🚶 步行</a>
+          <a id="gmGoDrive" class="gm-btn drive big" href="#" target="_blank" rel="noopener">🚕 駕車</a>
+        </div>
+      </div>
+    </div>
+
     <div class="sum-actions">
-      <a class="btn primary" href="${gDay(rows.map((r) => r.s))}" target="_blank" rel="noopener">🗺️ Google Maps 開整日路線</a>
+      <a class="btn primary" href="${gDay(rows.map((r) => r.s))}" target="_blank" rel="noopener">🗺️ Google Maps 開整日多站路線</a>
       <button class="btn" data-action="copy-day">📋 複製行程（WhatsApp 用）</button>
     </div>
-    <p class="fine">※ Google 唔向第三方網站開放日本電車/巴士班次資料，「電車/巴士」時間按車程估算（已包等車），出發前請撳「路線↗」用 Google Maps App 睇實時班次。撳任何交通時間都可手動修改。</p>
+    <p class="fine">※ 上方免費地圖已即時顯示各地點順序與道路路線；想查準確日本電車/巴士班次時，直接撳任何「Google Maps 查路線」即可喺手機 Google Maps App 打開。</p>
   </div>`;
+  wireCustomGMap(rows);
+}
+
+function wireCustomGMap(rows) {
+  const fromEl = $('#gmFrom'), toEl = $('#gmTo');
+  if (!fromEl || !toEl || !rows.length) return;
+  if (rows.length > 1) toEl.value = rows[1].s.id;
+  const syncLinks = () => {
+    const fId = fromEl.value, tId = toEl.value;
+    const to = rows.find((r) => r.s.id === tId)?.s || rows[0].s;
+    const from = fId === '__HERE__' ? null : rows.find((r) => r.s.id === fId)?.s;
+    $('#gmGoTransit').href = from ? gDir(from, to, 'transit') : gFromHere(to, 'transit');
+    $('#gmGoWalk').href = from ? gDir(from, to, 'walk') : gFromHere(to, 'walk');
+    $('#gmGoDrive').href = from ? gDir(from, to, 'taxi') : gFromHere(to, 'taxi');
+  };
+  fromEl.addEventListener('change', syncLinks);
+  toEl.addEventListener('change', syncLinks);
+  syncLinks();
 }
 
 function copyDayText() {
@@ -564,9 +621,10 @@ function renderIdeas() {
       <div class="stop-meta"><span>✍️ ${esc(s.addedBy || '?')}</span>${(s.likes || []).length ? `<span>❤️ ${esc(s.likes.join('、'))}</span>` : ''}${s.stayMin ? `<span>⏱ ${fmtDur(s.stayMin)}</span>` : ''}</div>
       <div class="idea-actions">
         <select data-action="move-idea" data-id="${s.id}"><option value="">📅 排入邊日…</option>${dayOpts}</select>
+        <a class="icon" href="${gFromHere(s, 'transit')}" target="_blank" rel="noopener" title="開 Google Maps 導航去呢度">🚀</a>
+        <a class="icon" href="${gPlace(s)}" target="_blank" rel="noopener" title="Google Maps 睇詳情">🔍</a>
         <button class="icon" data-action="add-comment" data-id="${s.id}" title="留言">💬</button>
         <button class="icon" data-action="edit-stop" data-id="${s.id}" title="編輯">✏️</button>
-        <a class="icon" href="${gPlace(s)}" target="_blank" rel="noopener" title="Google Maps">🧭</a>
         <button class="icon del" data-action="del-stop" data-id="${s.id}" title="刪除">🗑️</button>
       </div>
     </article>`;
@@ -766,7 +824,7 @@ function renderInfo() {
       <p>部署上網並設定 Firebase 後，將連結 send 俾朋友就可以即時一齊加地點、投票、留言、記帳：</p>
       <div class="share"><input id="shareUrl" readonly><button class="btn primary" data-action="copy-link">複製</button></div>
       <p class="fine" id="modeInfo"></p>
-      <button class="btn primary" data-action="open-settings">⚙️ 設定 Google Maps / 雲端同步</button>
+      <button class="btn primary" data-action="open-settings">⚙️ 雲端同步與地圖設定</button>
       <button class="btn" data-action="ask-name">👤 更改名稱</button>
     </div>
     <div class="info-card">
@@ -855,49 +913,29 @@ function askName() {
 }
 
 // =====================================================================
-//  地圖（雙引擎：Google Maps JS API / 免費互動地圖）
+//  地圖（100% 免費互動地圖：OpenStreetMap / 日本國土地理院 / CARTO / 衛星圖）
 // =====================================================================
-async function bootFreeMap(reason) {
+function updateMapStyleBtn(spec) {
+  const b = $('#mapStyleBtn');
+  if (b && spec) b.textContent = spec.label;
+}
+
+async function initMapSafe() {
   const fb = $('#mapFallback');
+  updateMapStyleBtn(Maps.getTileStyle());
   try {
-    await Maps.initFreeMap($('#map'), { onMapClick: onFreeMapClick });
+    await Maps.initFreeMap($('#map'), {
+      onMapClick: onFreeMapClick,
+      onStyleChange: updateMapStyleBtn,
+    });
     fb.classList.add('hidden');
-    updateMapBadge();
     S.fitNext = true;
     schedule();
-    if (reason) toast(reason, 5000);
   } catch (e) {
     console.error(e);
-    fb.innerHTML = `<div><div class="fb-icon">🗺️</div><b>地圖載入失敗（可能離線）</b><p>行程、投票、清單、分帳照常可以用。</p></div>`;
+    fb.innerHTML = `<div><div class="fb-icon">🗺️</div><b>免費地圖暫時未能載入（請檢查網絡）</b><p>行程、投票、清單、分帳同「Google Maps 查路線」按鈕仍然正常可用。</p></div>`;
     fb.classList.remove('hidden');
   }
-}
-
-function updateMapBadge() {
-  const el = $('#mapEngineBadge');
-  const wrap = $('#mapWrap');
-  if (!el) return;
-  wrap.classList.toggle('engine-google', Maps.getEngine() === 'google');
-  wrap.classList.toggle('engine-leaflet', Maps.getEngine() === 'leaflet');
-  if (Maps.getEngine() === 'google') {
-    el.innerHTML = '<span>Google Maps</span>';
-    el.className = 'map-engine-badge google';
-  } else if (Maps.getEngine() === 'leaflet') {
-    el.innerHTML = '<button type="button" data-action="open-settings">🗺️ 免費預覽地圖 · 切換 Google Maps ⚙️</button>';
-    el.className = 'map-engine-badge free';
-  }
-}
-
-function initMapSafe() {
-  const key = CONFIG.GOOGLE_MAPS_API_KEY;
-  window.gm_authFailure = () => {
-    Maps.state.ready = false;
-    bootFreeMap('Google Maps Key 驗證失敗，已自動切換為免費互動地圖');
-  };
-  if (!key) { bootFreeMap(); return; }
-  Maps.initGoogleMap($('#map'), { key, mapId: CONFIG.GOOGLE_MAP_ID, onPoiClick })
-    .then(() => { $('#mapFallback').classList.add('hidden'); updateMapBadge(); S.fitNext = true; schedule(); })
-    .catch((e) => { console.error(e); bootFreeMap('Google Maps 載入失敗，已自動切換為免費互動地圖'); });
 }
 
 function renderMapLayer() {
@@ -960,12 +998,20 @@ function renderMapSummary() {
 
 function showStopInfo(s, marker, row) {
   const c = CATS[s.category] || CATS.other;
+  const prev = row?.seg && !row.seg.same ? row.seg.from : null;
   const el = document.createElement('div');
   el.className = 'iw';
   el.innerHTML = `<div class="iw-title">${c.icon} ${esc(s.name)}</div>
     ${row ? `<div class="iw-time">🕘 ${fmtT(row.arrive)}${row.stay ? ' – ' + fmtT(row.depart) : ''}</div>` : `<div class="iw-time">${esc(dayLabel(s.dayId))}</div>`}
     ${s.address ? `<div class="iw-addr">${esc(s.address)}</div>` : ''}
-    <div class="iw-actions"><a href="${gPlace(s)}" target="_blank" rel="noopener">🧭 Google Maps</a><button type="button">📝 詳情</button></div>`;
+    <div class="iw-actions col">
+      <a class="iw-primary" href="${gFromHere(s, 'transit')}" target="_blank" rel="noopener">🚀 從我目前位置出發 (Google Maps)</a>
+      ${prev ? `<a href="${gDir(prev, s, s.mode || 'transit')}" target="_blank" rel="noopener">🗺️ 由上一站過去 (Google Maps)</a>` : ''}
+      <div class="iw-row">
+        <a href="${gPlace(s)}" target="_blank" rel="noopener">🔍 睇評分/時間</a>
+        <button type="button">📝 跳去行程</button>
+      </div>
+    </div>`;
   el.querySelector('button').onclick = () => {
     Maps.closeInfo();
     if (s.dayId === 'pool') { switchTab('ideas'); editStop(s.id); return; }
@@ -987,7 +1033,8 @@ function showAddLocationPopup(p) {
     <div class="iw-actions col">
       ${day ? `<button type="button" data-k="day">➕ 加入 ${esc(dayLabel(day.id))}</button>` : ''}
       <button type="button" data-k="pool">💡 加入想去清單</button>
-      <a href="${gPlace(p)}" target="_blank" rel="noopener">🧭 Google Maps 詳情</a>
+      <a href="${gFromHere(p, 'transit')}" target="_blank" rel="noopener">🚀 Google Maps 導航去呢度</a>
+      <a href="${gPlace(p)}" target="_blank" rel="noopener">🔍 Google Maps 搜尋呢度</a>
     </div>`;
   el.querySelectorAll('button').forEach((b) => b.onclick = async () => {
     Maps.closeInfo();
@@ -996,13 +1043,6 @@ function showAddLocationPopup(p) {
     else await addIdea(data);
   });
   Maps.openInfo({ lat: p.lat, lng: p.lng }, el);
-}
-
-async function onPoiClick(placeId) {
-  try {
-    const p = await Maps.placeById(placeId);
-    showAddLocationPopup(p);
-  } catch (e) { console.warn(e); toast('讀取地點資料失敗（請確認已啟用 Places API (New)）', 4000); }
 }
 
 async function onFreeMapClick({ lat, lng }) {
@@ -1062,7 +1102,7 @@ function mountPlaceAdder(box, { placeholder, onAdd }) {
   const hide = () => { sug.classList.add('hidden'); active = -1; };
   const showPicked = () => {
     if (!chosen) { picked.classList.add('hidden'); return; }
-    picked.innerHTML = `📍 <b>${esc(chosen.name)}</b> <span>${esc(chosen.address || '')}</span>`;
+    picked.innerHTML = `📍 <b>${esc(chosen.name)}</b> <span>${esc(chosen.address || '')}</span> <a href="${gPlace(chosen)}" target="_blank" rel="noopener">🔍 Google Maps↗</a>`;
     picked.classList.remove('hidden');
   };
   const paint = () => sug.querySelectorAll('.sg').forEach((el, i) => el.classList.toggle('active', i === active));
@@ -1082,7 +1122,6 @@ function mountPlaceAdder(box, { placeholder, onAdd }) {
         sug.classList.remove('hidden');
       } catch (e) {
         console.warn(e); hide();
-        if (!warnedPlaces && Maps.getEngine() === 'google') { warnedPlaces = true; toast('Google 地點搜尋失敗：請確認已啟用 Places API (New)。仍可直接撳「加入」。', 5000); }
       }
     }, 240);
   });
@@ -1439,21 +1478,19 @@ function openSettingsModal() {
   const fbText = CONFIG.FIREBASE?.projectId ? JSON.stringify(CONFIG.FIREBASE, null, 2) : '';
   const buildCfg = (v) => ({
     ...CONFIG,
-    GOOGLE_MAPS_API_KEY: v.gkey.trim(),
-    GOOGLE_MAP_ID: v.mapId.trim() || 'DEMO_MAP_ID',
+    GOOGLE_MAPS_API_KEY: '',
     TRIP_ID: v.tripId.trim() || CONFIG.TRIP_ID,
     FIREBASE: v.firebase.trim() ? parseFirebaseSnippet(v.firebase) : { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' },
   });
   openForm({
-    title: '⚙️ Google Maps 與多人即時同步設定',
-    intro: '可即時喺本機套用測試，亦可以一鍵下載 config.js 放入網站資料夾重新部署俾朋友用！（詳細步驟睇 README.md）',
+    title: '⚙️ 地圖與多人同步設定',
+    intro: '頂部地圖已全面使用 100% 免費地圖（無需 Google Maps API Key），查交通路線直接一鍵打開手機 Google Maps App！',
     fields: [
-      { name: 'gkey', label: '🗺️ Google Maps API Key（留空 = 免費互動地圖）', value: CONFIG.GOOGLE_MAPS_API_KEY || '', placeholder: 'AIzaSy...', help: '需啟用：Maps JavaScript API、Places API (New)、Routes API' },
-      { name: 'mapId', label: 'Google Map ID', value: CONFIG.GOOGLE_MAP_ID || 'DEMO_MAP_ID', half: true },
+      { name: 'mapStyle', label: '🗺️ 頂部免費地圖樣式', type: 'select', value: Maps.getTileStyle().id, options: Maps.TILE_STYLES.map((s) => ({ value: s.id, label: s.label })), half: true, help: '如某個圖層較慢，隨時可切換' },
       { name: 'tripId', label: '🔑 行程 ID（私人密碼）', value: tripId, half: true, help: '同一個 ID = 同一份行程' },
-      { name: 'firebase', label: '☁️ Firebase 設定（直接貼上 Firebase Console 嘅 firebaseConfig 即可！）', type: 'textarea', rows: 6, value: fbText, placeholder: '{\n  apiKey: "AIza...",\n  authDomain: "xxx.firebaseapp.com",\n  projectId: "xxx",\n  ...\n}', help: '填好並啟用 Firestore 後，全部朋友可即時一齊編輯' },
+      { name: 'firebase', label: '☁️ Firebase 設定（貼上 firebaseConfig）', type: 'textarea', rows: 6, value: fbText, placeholder: '{\n  apiKey: "AIza...",\n  authDomain: "xxx.firebaseapp.com",\n  projectId: "xxx",\n  ...\n}', help: '已設定好並可同步時無需改動' },
     ],
-    submitText: '💾 套用並重新載入',
+    submitText: '💾 套用並儲存',
     extraBtn: {
       text: '⬇️ 下載 config.js',
       onClick: (v) => {
@@ -1462,23 +1499,23 @@ function openSettingsModal() {
         a.href = URL.createObjectURL(new Blob([buildConfigFileText(cfg)], { type: 'text/javascript' }));
         a.download = 'config.js';
         a.click();
-        toast('⬇️ 已下載 config.js，覆蓋 js/config.js 再部署即可！', 4500);
+        toast('⬇️ 已下載 config.js，覆蓋 js/config.js 再推上 GitHub 即可！', 4500);
       },
     },
     danger: hasOverride() ? {
-      text: '🔄 重設預設',
+      text: '🔄 重設本機覆蓋',
       onClick: () => { clearConfigOverride(); location.reload(); return true; },
     } : null,
     onSubmit: (v) => {
+      Maps.setTileStyle(v.mapStyle, updateMapStyleBtn);
       const cfg = buildCfg(v);
-      saveConfigOverride({
-        GOOGLE_MAPS_API_KEY: cfg.GOOGLE_MAPS_API_KEY,
-        GOOGLE_MAP_ID: cfg.GOOGLE_MAP_ID,
-        TRIP_ID: cfg.TRIP_ID,
-        FIREBASE: cfg.FIREBASE,
-      });
-      location.reload();
-      return false;
+      const fbChanged = JSON.stringify(cfg.FIREBASE) !== JSON.stringify(CONFIG.FIREBASE) || cfg.TRIP_ID !== tripId;
+      if (fbChanged) {
+        saveConfigOverride({ GOOGLE_MAPS_API_KEY: '', TRIP_ID: cfg.TRIP_ID, FIREBASE: cfg.FIREBASE });
+        location.reload();
+        return false;
+      }
+      toast('✅ 已更新地圖樣式');
     },
   });
 }
@@ -1575,6 +1612,10 @@ function bindEvents() {
     'copy-link': () => copyText($('#shareUrl').value),
     'ask-name': () => askName(),
     'open-settings': () => openSettingsModal(),
+    'cycle-map-style': () => {
+      const next = Maps.cycleTileStyle(updateMapStyleBtn);
+      toast(`地圖已切換：${next.label}`);
+    },
     'shop-filter': (el) => { S.shopFilter = el.dataset.v; renderShop(); },
     'idea-filter': (el) => { S.ideaFilter = el.dataset.v; renderIdeas(); },
     'cv': (el) => { $('#cvJpy').value = el.dataset.v; $('#cvJpy').dispatchEvent(new Event('input')); },
