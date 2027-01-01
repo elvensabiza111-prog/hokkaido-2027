@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>❄️ 北海道 8日遊 · 2027</title>
+  <meta name="theme-color" content="#0f2a4a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>❄️</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
+</head>
+<body>
+  <div id="fileWarn" class="file-warn hidden">
+    ⚠️ 你正直接以檔案（<code>file://</code>）開啟，瀏覽器會封鎖程式模組。請雙擊資料夾入面嘅 <b>start.bat</b> 喺本機預覽，或者部署上免費網站（見 README.md）。
+  </div>
+  <script>if (location.protocol === 'file:') document.getElementById('fileWarn').classList.remove('hidden');</script>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">❄️</span>
+      <div>
+        <h1 id="tripTitle">北海道 8日遊</h1>
+        <small id="tripDates"></small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div id="presence" class="presence"></div>
+      <button id="syncBadge" class="sync-badge" data-action="open-settings" title="設定多人雲端同步與 Google Maps">連線中…</button>
+      <button class="gear-btn" data-action="open-settings" title="設定 Google Maps 與多人同步">⚙️</button>
+      <button id="meBtn" class="me-btn" title="更改名稱"><span id="meAvatar" class="avatar">?</span><span id="meName" class="me-name">訪客</span></button>
+    </div>
+  </header>
+
+  <section id="mapWrap" class="map-wrap size-m">
+    <div id="map"></div>
+    <div id="mapFallback" class="map-fallback hidden"></div>
+    <div id="mapSummary" class="map-summary"></div>
+    <div id="mapEngineBadge" class="map-engine-badge hidden"></div>
+    <div class="map-controls">
+      <button id="mapAllBtn" title="顯示全部 8 日路線">🗾<span>全部</span></button>
+      <button id="mapFitBtn" title="置中顯示全部地點">🎯<span>置中</span></button>
+      <a id="mapNavBtn" class="map-ctrl-link" href="#" target="_blank" rel="noopener" title="用 Google Maps 開啟今日整日路線">🧭<span>導航</span></a>
+      <button id="mapSizeBtn" title="切換地圖高度">↕️<span>大小</span></button>
+    </div>
+  </section>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="plan" class="active">📅<span>行程</span></button>
+    <button data-tab="ideas">💡<span>想去</span></button>
+    <button data-tab="shop">🛍️<span>購物</span></button>
+    <button data-tab="book">🎫<span>預訂</span></button>
+    <button data-tab="split">💸<span>分帳</span></button>
+    <button data-tab="pack">🧳<span>準備</span></button>
+    <button data-tab="info">ℹ️<span>資訊</span></button>
+  </nav>
+
+  <main id="main">
+    <!-- 行程 -->
+    <section id="tab-plan" class="tab-panel active">
+      <div id="dayStrip" class="day-strip"></div>
+      <div id="dayHeader"></div>
+      <div id="stopList" class="timeline"></div>
+      <div class="add-card" id="planAddCard">
+        <div class="add-head-row">
+          <div class="add-title">➕ 加入地點 / 餐廳 / 購物點</div>
+          <div id="insertTarget" class="insert-pill hidden"></div>
+        </div>
+        <div id="addStopBox"></div>
+        <div id="quickPicks" class="quick-picks"></div>
+        <div class="add-hint">輸入名稱搜尋（支援中 / 日 / 英文），亦可以直接撳地圖上任何位置加入。拖 <b>⋮⋮</b> 或撳 <b>↑ ↓</b> 可隨時調整次序。</div>
+      </div>
+      <div id="daySummary"></div>
+    </section>
+
+    <!-- 想去清單 -->
+    <section id="tab-ideas" class="tab-panel">
+      <div class="panel-head">
+        <h2>💡 想去清單</h2>
+        <p>未決定邊日去？朋友各自將想去嘅餐廳 / 景點 / 舖頭丟入嚟，👍 投票再一鍵排入某一日！</p>
+      </div>
+      <div class="add-card"><div id="addIdeaBox"></div></div>
+      <div class="filter-row" id="ideaFilter"></div>
+      <div id="ideaList" class="card-grid"></div>
+    </section>
+
+    <!-- 購物清單 -->
+    <section id="tab-shop" class="tab-panel">
+      <div class="panel-head row">
+        <div><h2>🛍️ 購物清單</h2><p>想買乜手信 / 藥妝？寫低邊個想要、大約幾錢，買咗就剔。</p></div>
+        <button class="btn primary" data-action="add-item">＋ 新增</button>
+      </div>
+      <div class="filter-row" id="shopFilter"></div>
+      <div id="shopList"></div>
+    </section>
+
+    <!-- 預訂 -->
+    <section id="tab-book" class="tab-panel">
+      <div class="panel-head row">
+        <div><h2>🎫 預訂資料</h2><p>機票、酒店、巴士、門票… 預約號碼一撳即複製。</p></div>
+        <button class="btn primary" data-action="add-booking">＋ 新增</button>
+      </div>
+      <div id="bookList" class="book-list"></div>
+    </section>
+
+    <!-- 分帳 -->
+    <section id="tab-split" class="tab-panel">
+      <div class="panel-head row">
+        <div><h2>💸 費用記錄 & AA 分帳</h2><p>記低邊個代俾咗錢，自動計出最後邊個要轉幾多俾邊個（日元 + 港幣）。</p></div>
+        <div class="btn-group">
+          <button class="btn" data-action="edit-members">👥 成員</button>
+          <button class="btn primary" data-action="add-expense">＋ 記帳</button>
+        </div>
+      </div>
+      <div id="splitSummary"></div>
+      <div id="expenseList"></div>
+    </section>
+
+    <!-- 準備清單 -->
+    <section id="tab-pack" class="tab-panel">
+      <div class="panel-head row">
+        <div><h2>🧳 出發前準備</h2><p>每人剔自己嘅，睇到邊個仲未執好行李 😏</p></div>
+        <button class="btn primary" data-action="add-check">＋ 新增</button>
+      </div>
+      <div id="packList"></div>
+    </section>
+
+    <!-- 實用資訊 -->
+    <section id="tab-info" class="tab-panel">
+      <div id="infoPanel"></div>
+    </section>
+  </main>
+
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast"></div>
+  <input id="importFile" type="file" accept="application/json,.json" class="hidden">
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
