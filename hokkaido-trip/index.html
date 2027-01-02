@@ -40,10 +40,15 @@
     <div id="map"></div>
     <div id="mapFallback" class="map-fallback hidden"></div>
     <div id="mapSummary" class="map-summary"></div>
+    <div id="mapDropBanner" class="map-drop-banner hidden">
+      <span>📍 請直接點擊地圖上任何位置標註「喜愛 / 想去地點」</span>
+      <button type="button" data-action="toggle-drop-pin">取消</button>
+    </div>
     <div id="mapStyleBar" class="map-style-bar">
       <button type="button" id="mapStyleBtn" data-action="cycle-map-style" title="切換免費地圖樣式">🗺️ 標準街道</button>
     </div>
     <div class="map-controls">
+      <button id="mapFavBtn" class="on" title="喺地圖疊加顯示我哋標註嘅喜愛地點">⭐<span>收藏</span></button>
       <button id="mapAllBtn" title="顯示全部 8 日路線">🗾<span>全部</span></button>
       <button id="mapFitBtn" title="置中顯示全部地點">🎯<span>置中</span></button>
       <a id="mapNavBtn" class="map-ctrl-link" href="#" target="_blank" rel="noopener" title="用手機 Google Maps 開啟今日多站路線">🧭<span>GMap</span></a>
@@ -53,6 +58,7 @@
 
   <nav class="tabs" id="tabs">
     <button data-tab="plan" class="active">📅<span>行程</span></button>
+    <button data-tab="favs">⭐<span>標記</span></button>
     <button data-tab="ideas">💡<span>想去</span></button>
     <button data-tab="shop">🛍️<span>購物</span></button>
     <button data-tab="book">🎫<span>預訂</span></button>
@@ -74,9 +80,27 @@
         </div>
         <div id="addStopBox"></div>
         <div id="quickPicks" class="quick-picks"></div>
-        <div class="add-hint">輸入名稱搜尋（支援中 / 日 / 英文），亦可以直接撳地圖上任何位置加入。拖 <b>⋮⋮</b> 或撳 <b>↑ ↓</b> 可隨時調整次序。</div>
+        <div class="add-hint">輸入名稱搜尋（支援中 / 日 / 英文，北海道及海外機場都搵到），亦可以直接撳地圖任何位置加入。拖 <b>⋮⋮</b> 或撳 <b>↑ ↓</b> 調整次序。</div>
       </div>
       <div id="daySummary"></div>
+    </section>
+
+    <!-- 地圖喜愛 / 想去標記 -->
+    <section id="tab-favs" class="tab-panel">
+      <div class="panel-head row">
+        <div>
+          <h2>⭐ 地圖喜愛 & 想去標記</h2>
+          <p>喺地圖上插針收藏必食餐廳、靚景、商場，排行程時仲可以打開地圖右邊「⭐ 收藏」一齊對照位置！</p>
+        </div>
+        <button id="dropPinBtn" class="btn primary" data-action="toggle-drop-pin">📍 點擊地圖插針</button>
+      </div>
+      <div class="add-card">
+        <div class="add-title">🔍 搜尋地點直接標記上地圖</div>
+        <div id="addFavBox"></div>
+      </div>
+      <div class="filter-row" id="favFilter"></div>
+      <div class="filter-row" id="favWhoFilter"></div>
+      <div id="favList" class="card-grid"></div>
     </section>
 
     <!-- 想去清單 -->
@@ -93,8 +117,20 @@
     <!-- 購物清單 -->
     <section id="tab-shop" class="tab-panel">
       <div class="panel-head row">
-        <div><h2>🛍️ 購物清單</h2><p>想買乜手信 / 藥妝？寫低邊個想要、大約幾錢，買咗就剔。</p></div>
-        <button class="btn primary" data-action="add-item">＋ 新增</button>
+        <div><h2>🛍️ 購物清單（按成員分區）</h2><p>可切換睇自己、指定朋友或所有人嘅清單；直接拖圖片入嚟就可以快速新增或配圖！</p></div>
+        <div class="btn-group">
+          <button class="btn" data-action="edit-members">👥 成員</button>
+          <button class="btn primary" data-action="add-item">＋ 新增</button>
+        </div>
+      </div>
+      <div id="shopMembers" class="member-bar"></div>
+      <div id="shopDropZone" class="quick-dropzone">
+        <span class="qd-icon">🖼️</span>
+        <div>
+          <b>拖曳圖片到呢度快速加入想買物品</b>
+          <small>亦可以喺電腦按 <code>Ctrl+V</code> 貼上截圖、點擊揀相，或直接將圖片拖落任何現有項目上面配圖！</small>
+        </div>
+        <input id="shopQuickFile" type="file" accept="image/*" class="hidden">
       </div>
       <div class="filter-row" id="shopFilter"></div>
       <div id="shopList"></div>
@@ -138,6 +174,11 @@
   </main>
 
   <div id="modalRoot"></div>
+  <div id="lightbox" class="lightbox hidden">
+    <button type="button" class="lb-close" aria-label="關閉">✕</button>
+    <img id="lbImg" alt="圖片預覽">
+    <div id="lbCap" class="lb-cap"></div>
+  </div>
   <div id="toast" class="toast"></div>
   <input id="importFile" type="file" accept="application/json,.json" class="hidden">
 
