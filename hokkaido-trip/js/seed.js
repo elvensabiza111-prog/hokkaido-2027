@@ -66,6 +66,7 @@ export const HOKKAIDO_PLACES = [
   { name: '支笏湖', kw: 'lake shikotsu 冰濤祭', address: '北海道千歲市支笏湖溫泉', lat: 42.7689, lng: 141.4046, category: 'sight' },
   { name: '新千歲機場（國內線 · 拉麵道場 / 手信街）', kw: 'new chitose airport 新千歳空港 royce 一幻拉麵', address: '北海道千歲市美美987-22', lat: 42.7869, lng: 141.6806, category: 'transport' },
   { name: '新千歲機場（國際線航廈）', kw: 'new chitose international terminal 出境 入境', address: '北海道千歲市美美987-22', lat: 42.7905, lng: 141.6790, category: 'transport' },
+  { name: '香港國際機場（赤鱲角機場 HKG）', kw: 'hong kong international airport hkg 赤鱲角 機場 出發', address: '香港大嶼山赤鱲角翔天路1號', lat: 22.3080, lng: 113.9185, category: 'transport' },
 ];
 
 const stop = (dayId, order, place, extra = {}) => ({
@@ -184,5 +185,5 @@ export function buildSeed() {
     ck('護理', '潤唇膏、保濕乳液、護手霜（好乾燥）'), ck('護理', '太陽眼鏡（雪地反光）'), ck('護理', '常用藥 / 暈車藥 / 感冒藥'),
   ];
 
-  return { days, stops, bookings, expenses, checklist, items: [] };
+  return { days, stops, bookings, expenses, checklist, items: [], pins: [] };
 }

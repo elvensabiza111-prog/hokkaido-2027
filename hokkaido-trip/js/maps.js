@@ -162,6 +162,11 @@ export function resize() {
   }
 }
 
+export function setDropMode(on) {
+  const el = lMap?.getContainer?.();
+  if (el) el.classList.toggle('drop-mode', !!on);
+}
+
 // ---------------- 免費道路路線計算與快取 (OSRM) ----------------
 const CACHE_KEY = 'hk-route-cache-v2';
 let cache = {};
@@ -277,14 +282,16 @@ export function draw({ points, segments, fit, sig }) {
   }
 
   for (const p of points) {
-    const sz = p.small ? 24 : 30;
+    const isFav = p.kind === 'fav';
+    const sz = p.small ? 24 : isFav ? 32 : 30;
+    const cls = 'pin' + (p.small ? ' small' : '') + (p.highlight ? ' hl' : '') + (isFav ? ' fav' : '');
     const icon = L.divIcon({
       className: 'l-pin-wrap',
-      html: `<div class="pin${p.small ? ' small' : ''}${p.highlight ? ' hl' : ''}" style="--c:${p.color}"><span>${p.label}</span></div>`,
+      html: `<div class="${cls}" style="--c:${p.color}"><span>${p.label}</span></div>`,
       iconSize: [sz, sz],
       iconAnchor: [sz / 2, sz + 4],
     });
-    const marker = L.marker([+p.lat, +p.lng], { icon, title: p.title, zIndexOffset: p.highlight ? 900 : 100 }).addTo(lLayerGroup);
+    const marker = L.marker([+p.lat, +p.lng], { icon, title: p.title, zIndexOffset: p.highlight ? 900 : isFav ? 500 : 100 }).addTo(lLayerGroup);
     marker.on('click', (e) => {
       L.DomEvent.stopPropagation(e);
       p.onClick?.(marker);
@@ -333,37 +340,52 @@ function searchCurated(q) {
 
 async function searchOsm(q) {
   const out = [];
-  try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=43.06&lon=141.35&limit=5`);
-    if (r.ok) {
-      const j = await r.json();
-      for (const f of (j.features || [])) {
-        const [lng, lat] = f.geometry?.coordinates || [];
-        if (lat < 41.0 || lat > 46.0 || lng < 139.0 || lng > 146.5) continue;
-        const pr = f.properties || {};
-        const name = pr.name || pr.street || q;
-        const addr = [pr.state, pr.city || pr.county, pr.district, pr.street].filter(Boolean).join(' ');
-        out.push({ main: name, secondary: addr || '北海道', resolved: { name, address: addr || '北海道', lat, lng, types: pr.osm_value ? [pr.osm_value] : [] } });
+  const pushUnique = (item) => {
+    if (!out.some((o) => o.main === item.main && Math.abs((o.resolved?.lat || 0) - (item.resolved?.lat || 0)) < 0.01)) out.push(item);
+  };
+  const globalHint = /香港|澳門|台灣|台北|深圳|廣州|東京|大阪|京都|成田|羽田|關西|hong kong|hkg|tokyo|osaka/i.test(q);
+  // 1. 先搵北海道（除非明顯係海外地點）
+  if (!globalHint) {
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=43.06&lon=141.35&limit=5`);
+      if (r.ok) {
+        const j = await r.json();
+        for (const f of (j.features || [])) {
+          const [lng, lat] = f.geometry?.coordinates || [];
+          if (lat < 41.0 || lat > 46.0 || lng < 139.0 || lng > 146.5) continue;
+          const pr = f.properties || {};
+          const name = pr.name || pr.street || q;
+          const addr = [pr.state, pr.city || pr.county, pr.district, pr.street].filter(Boolean).join(' ');
+          pushUnique({ main: name, secondary: addr || '北海道', resolved: { name, address: addr || '北海道', lat, lng, types: pr.osm_value ? [pr.osm_value] : [] } });
+        }
       }
+    } catch { /* ignore */ }
+    if (out.length < 2) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&viewbox=139.3,45.6,146.0,41.3&bounded=1&accept-language=zh-TW,ja,en&limit=5&q=${encodeURIComponent(q)}`;
+        const r = await fetch(url);
+        if (r.ok) {
+          for (const x of (await r.json())) {
+            const name = x.name || (x.display_name || '').split(',')[0] || q;
+            pushUnique({ main: name, secondary: x.display_name || '北海道', resolved: { name, address: x.display_name || '', lat: +x.lat, lng: +x.lon, types: x.type ? [x.type] : [] } });
+          }
+        }
+      } catch { /* ignore */ }
     }
-  } catch { /* ignore */ }
-  if (out.length >= 2) return out;
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&viewbox=139.3,45.6,146.0,41.3&bounded=1&accept-language=zh-TW,ja,en&limit=5&q=${encodeURIComponent(q)}`;
-    const r = await fetch(url);
-    if (r.ok) {
-      const arr = await r.json();
-      for (const x of arr) {
-        const name = x.name || (x.display_name || '').split(',')[0] || q;
-        if (out.some((o) => o.main === name)) continue;
-        out.push({
-          main: name,
-          secondary: x.display_name || '北海道',
-          resolved: { name, address: x.display_name || '', lat: +x.lat, lng: +x.lon, types: x.type ? [x.type] : [] },
-        });
+  }
+  // 2. 如果北海道搵唔到（例如香港赤鱲角機場、東京、其他地方），自動擴大到全球搜尋
+  if (!out.length) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=zh-TW,zh-HK,ja,en&limit=5&q=${encodeURIComponent(q)}`;
+      const r = await fetch(url);
+      if (r.ok) {
+        for (const x of (await r.json())) {
+          const name = x.name || (x.display_name || '').split(',')[0] || q;
+          pushUnique({ main: name, secondary: x.display_name || '', resolved: { name, address: x.display_name || '', lat: +x.lat, lng: +x.lon, types: x.type ? [x.type] : [] } });
+        }
       }
-    }
-  } catch { /* ignore */ }
+    } catch { /* ignore */ }
+  }
   return out;
 }
 

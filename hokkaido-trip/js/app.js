@@ -31,6 +31,15 @@ const BOOK_TYPES = {
 const EXP_CATS = {
   food: '🍜 餐飲', transport: '🚌 交通', hotel: '🏨 住宿', ticket: '🎟️ 門票/體驗', shop: '🛍️ 購物/共同', other: '📎 其他',
 };
+const FAV_TAGS = {
+  love: { label: '必去喜愛', icon: '❤️', color: '#e11d48', cat: 'sight' },
+  wish: { label: '想去備選', icon: '⭐', color: '#eab308', cat: 'sight' },
+  food: { label: '必食美食', icon: '🍜', color: '#dc2626', cat: 'food' },
+  cafe: { label: '甜品咖啡', icon: '🍰', color: '#db2777', cat: 'cafe' },
+  shop: { label: '購物手信', icon: '🛍️', color: '#d97706', cat: 'shop' },
+  photo: { label: '打卡靚景', icon: '📸', color: '#0284c7', cat: 'sight' },
+  onsen: { label: '溫泉放鬆', icon: '♨️', color: '#ea580c', cat: 'onsen' },
+};
 const DAY_COLORS = ['#0ea5e9', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#f97316', '#14b8a6'];
 const WX_LOCS = {
   sapporo: { name: '札幌', lat: 43.06, lng: 141.35, clim: [-1, -7] },
@@ -84,12 +93,12 @@ async function copyText(text) {
 }
 
 // Google Maps 手機 App 一鍵搜尋 / 路線導航連結（無需任何 API Key，手機會自動打開 Google Maps App！）
-const pt = (s) => (hasLL(s) ? `${s.lat},${s.lng}` : enc(`${s.name} 北海道`));
+const pt = (s) => (hasLL(s) ? `${s.lat},${s.lng}` : enc(/香港|HKG|赤鱲角|澳門|台灣|台北|東京|大阪|京都|成田|羽田/i.test(s.name || '') ? s.name : `${s.name} 北海道`));
 const gPlace = (s) => {
   if (hasLL(s) && /airbnb|民宿|地圖位置/i.test(s.name || '')) {
     return `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
   }
-  const q = /北海道|札幌|小樽|洞爺|登別|千歲|函館|旭川|富良野/i.test(s.name || '') ? s.name : `${s.name} 北海道`;
+  const q = /北海道|札幌|小樽|洞爺|登別|千歲|函館|旭川|富良野|香港|HKG|赤鱲角|澳門|台灣|台北|東京|大阪|京都|成田|羽田/i.test(s.name || '') ? s.name : `${s.name} 北海道`;
   return `https://www.google.com/maps/search/?api=1&query=${enc(q)}`;
 };
 const gDir = (a, b, mode = 'transit') =>
@@ -106,9 +115,9 @@ function gDay(list) {
 // ---------------- 狀態 ----------------
 const tripId = new URLSearchParams(location.search).get('trip') || CONFIG.TRIP_ID;
 const S = {
-  tab: 'plan', dayId: null, mapAll: false, fitNext: true, insertAfterId: null,
-  days: [], stops: [], items: [], bookings: [], expenses: [], checklist: [], presence: [], meta: [], loaded: {},
-  wx: {}, rate: null, shopFilter: 'todo', ideaFilter: 'all',
+  tab: 'plan', dayId: null, mapAll: false, showFavsOnMap: true, dropPinMode: false, fitNext: true, insertAfterId: null,
+  days: [], stops: [], items: [], bookings: [], expenses: [], checklist: [], pins: [], presence: [], meta: [], loaded: {},
+  wx: {}, rate: null, shopFilter: 'todo', shopMember: '__ALL__', shopGroupBy: 'member', ideaFilter: 'all', favFilter: 'all', favWho: 'all',
 };
 let store;
 let dragging = false, renderQueued = false, sortable = null, warnedPlaces = false;
@@ -145,8 +154,11 @@ async function main() {
   const size = localStorage.getItem('hk-map-size'); if (size) setMapSize(size);
   bindEvents();
   renderMe();
-  mountPlaceAdder($('#addStopBox'), { placeholder: '搜尋地點，例如：二條市場、湯咖哩、小樽運河、LeTAO', onAdd: addStopToDay });
+  mountPlaceAdder($('#addStopBox'), { placeholder: '搜尋地點，例如：二條市場、湯咖哩、小樽運河、香港機場', onAdd: addStopToDay });
+  mountPlaceAdder($('#addFavBox'), { placeholder: '搜尋想標記喺地圖嘅喜愛地點，例如：湯咖哩 GARAKU、六花亭', onAdd: addFavFromSearch });
   mountPlaceAdder($('#addIdeaBox'), { placeholder: '想去邊？例如：白色戀人公園、成吉思汗達摩', onAdd: addIdea });
+  initShopDropZones();
+  initLightbox();
   renderInfo();
   renderAll();
   initMapSafe();
@@ -187,6 +199,7 @@ function schedule() {
 function renderAll() {
   renderPresence();
   if (S.tab === 'plan') renderPlan();
+  else if (S.tab === 'favs') renderFavs();
   else if (S.tab === 'ideas') renderIdeas();
   else if (S.tab === 'shop') renderShop();
   else if (S.tab === 'book') renderBookings();
@@ -632,17 +645,170 @@ function renderIdeas() {
 }
 
 // =====================================================================
-//  渲染：購物清單
+//  渲染：⭐ 地圖喜愛 / 想去標記
 // =====================================================================
+function filteredFavs() {
+  return S.pins.filter((p) => {
+    if (S.favFilter !== 'all' && p.tag !== S.favFilter) return false;
+    if (S.favWho === '__MINE__' && p.addedBy !== me.name) return false;
+    if (S.favWho !== 'all' && S.favWho !== '__MINE__' && p.addedBy !== S.favWho) return false;
+    return true;
+  }).sort((a, b) => ((b.likes || []).length - (a.likes || []).length) || ((b.createdAt || 0) - (a.createdAt || 0)));
+}
+
+function renderFavs() {
+  const all = S.pins;
+  const f = S.favFilter;
+  const tagCounts = {};
+  all.forEach((p) => (tagCounts[p.tag || 'love'] = (tagCounts[p.tag || 'love'] || 0) + 1));
+  $('#favFilter').innerHTML = [
+    ['all', '全部', all.length],
+    ...Object.entries(FAV_TAGS).filter(([k]) => tagCounts[k]).map(([k, t]) => [k, `${t.icon} ${t.label}`, tagCounts[k]]),
+  ].map(([k, l, n]) => `<button class="fchip ${f === k ? 'on' : ''}" data-action="fav-filter" data-v="${k}">${l} <small>${n}</small></button>`).join('');
+
+  const authors = [...new Set(all.map((p) => p.addedBy).filter(Boolean))];
+  $('#favWhoFilter').innerHTML = authors.length > 1 ? [
+    ['all', '👥 所有人'],
+    ...(me.name ? [['__MINE__', `🙋 我標註 (${all.filter((p) => p.addedBy === me.name).length})`]] : []),
+    ...authors.filter((a) => a !== me.name).map((a) => [a, `✍️ ${a} (${all.filter((p) => p.addedBy === a).length})`]),
+  ].map(([k, l]) => `<button class="fchip sm ${S.favWho === k ? 'on' : ''}" data-action="fav-who" data-v="${esc(k)}">${esc(l)}</button>`).join('') : '';
+
+  const list = filteredFavs();
+  const dayOpts = sortedDays().map((d) => `<option value="${d.id}">${dayLabel(d.id)} ${esc(d.title || '')}</option>`).join('');
+  $('#favList').innerHTML = list.length ? list.map((p) => {
+    const t = FAV_TAGS[p.tag] || FAV_TAGS.love;
+    const liked = (p.likes || []).includes(me.name);
+    return `<article class="idea fav-card" style="--c:${t.color}">
+      <div class="idea-top">
+        <span class="fav-badge" style="background:${t.color}">${t.icon}</span>
+        <span class="cat-chip">${t.icon} ${t.label}</span>
+        <button class="like ${liked ? 'on' : ''}" data-action="like-fav" data-id="${p.id}">👍 ${(p.likes || []).length}</button>
+      </div>
+      <h3 data-action="focus-fav" data-id="${p.id}">${esc(p.name)}</h3>
+      ${p.address ? `<div class="stop-addr">${esc(p.address)}</div>` : ''}
+      ${!hasLL(p) ? `<div class="hint">📍 未有座標，撳 ✏️ 搜尋重新定位</div>` : ''}
+      ${p.note ? `<div class="stop-note">${linkify(p.note)}</div>` : ''}
+      <div class="stop-meta">
+        <span>✍️ ${esc(p.addedBy || '朋友')}</span>
+        ${(p.likes || []).length ? `<span>❤️ ${esc(p.likes.join('、'))}</span>` : ''}
+      </div>
+      <div class="idea-actions">
+        <select data-action="copy-fav-day" data-id="${p.id}"><option value="">📅 加入行程…</option>${dayOpts}</select>
+        <a class="icon" href="${gFromHere(p, 'transit')}" target="_blank" rel="noopener" title="從目前位置 Google Maps 導航">🚀</a>
+        <a class="icon" href="${gPlace(p)}" target="_blank" rel="noopener" title="Google Maps 睇詳情">🔍</a>
+        <button class="icon" data-action="edit-fav" data-id="${p.id}" title="編輯">✏️</button>
+        <button class="icon del" data-action="del-fav" data-id="${p.id}" title="刪除">🗑️</button>
+      </div>
+    </article>`;
+  }).join('') : `<div class="empty">仲未喺地圖標記喜愛地點 ⭐<br>撳右上角 <b>「📍 點擊地圖插針」</b> 直接喺地圖上揀位置，或者喺上面搜尋地點收藏！</div>`;
+}
+
+// =====================================================================
+//  渲染：購物清單（按成員分區 + 圖片拖曳上傳 / 預覽）
+// =====================================================================
+function getShopMembers() {
+  const set = new Set();
+  if (me.name) set.add(me.name);
+  getMembers().forEach((m) => { if (m && m.trim()) set.add(m.trim()); });
+  S.items.forEach((it) => { if (it.who && it.who.trim()) set.add(it.who.trim()); });
+  return [...set];
+}
+
+function itemMatchesMember(it, member) {
+  if (member === '__ALL__') return true;
+  if (member === '__UNASSIGNED__') return !(it.who || '').trim();
+  const w = (it.who || '').trim();
+  return w === member || w.split(/[,，、/&+]+/).map((x) => x.trim()).includes(member);
+}
+
+function renderShopItemRow(it, showStore = false) {
+  const st = showStore ? S.stops.find((s) => s.id === it.stopId) : null;
+  return `<div class="item-row shop-row ${it.done ? 'done' : ''}" data-drop-item="${it.id}">
+    <input type="checkbox" data-action="toggle-item" data-id="${it.id}" ${it.done ? 'checked' : ''}>
+    ${it.img
+      ? `<button type="button" class="item-thumb" data-action="preview-img" data-id="${it.id}" title="點擊放大圖片（可於店內展示給店員）"><img src="${it.img}" alt="${esc(it.text)}" loading="lazy"></button>`
+      : `<button type="button" class="item-thumb empty-thumb" data-action="edit-item" data-id="${it.id}" title="拖曳圖片到呢行，或撳呢度加入商品相">📷</button>`}
+    <div class="item-main" data-action="edit-item" data-id="${it.id}">
+      <div class="item-text">${esc(it.text)}${num(it.qty) > 1 ? ` <b>×${num(it.qty)}</b>` : ''}</div>
+      <div class="item-sub">
+        ${it.who ? `🙋 ${esc(it.who)}` : '🤝 未指定'}
+        ${st ? ` · 📍 ${esc(st.name)}` : ''}
+        ${num(it.price) ? ` · ${yen(num(it.price))}` : ''}
+        ${it.note ? ` · ${esc(it.note)}` : ''}
+        ${it.done && it.doneBy ? ` · ✅ ${esc(it.doneBy)} 買咗` : ''}
+      </div>
+    </div>
+    ${it.url ? `<a class="icon" href="${esc(it.url)}" target="_blank" rel="noopener" title="參考連結">🔗</a>` : ''}
+    <button class="icon del" data-action="del-item" data-id="${it.id}" title="刪除">🗑️</button>
+  </div>`;
+}
+
 function renderShop() {
-  const f = S.shopFilter;
-  const all = S.items;
-  const total = all.reduce((a, it) => a + num(it.price) * (num(it.qty) || 1), 0);
-  const done = all.filter((it) => it.done).length;
-  $('#shopFilter').innerHTML = [['todo', `未買 ${all.length - done}`], ['all', `全部 ${all.length}`], ['mine', '我想要'], ['done', `已買 ${done}`]]
+  const members = getShopMembers();
+  if (S.shopMember !== '__ALL__' && S.shopMember !== '__UNASSIGNED__' && !members.includes(S.shopMember)) {
+    S.shopMember = '__ALL__';
+  }
+  const unassignedCount = S.items.filter((it) => !(it.who || '').trim()).length;
+  $('#shopMembers').innerHTML = `
+    <button class="mchip ${S.shopMember === '__ALL__' ? 'on' : ''}" data-action="shop-member" data-v="__ALL__">
+      👥 <b>所有人</b> <small>${S.items.length}</small>
+    </button>
+    ${members.map((m) => {
+      const cnt = S.items.filter((it) => itemMatchesMember(it, m)).length;
+      const isMe = m === me.name;
+      return `<button class="mchip ${S.shopMember === m ? 'on' : ''}" data-action="shop-member" data-v="${esc(m)}">
+        <span class="avatar xs" style="background:${hashColor(m)}">${esc(initial(m))}</span>
+        <b>${esc(m)}${isMe ? ' (我)' : ''}</b> <small>${cnt}</small>
+      </button>`;
+    }).join('')}
+    ${unassignedCount ? `<button class="mchip ${S.shopMember === '__UNASSIGNED__' ? 'on' : ''}" data-action="shop-member" data-v="__UNASSIGNED__">🤝 未指定 <small>${unassignedCount}</small></button>` : ''}
+    <button class="mchip add-m" data-action="add-shop-member" title="新開一個成員嘅購物分區">＋ 新成員清單</button>`;
+
+  const scoped = S.items.filter((it) => itemMatchesMember(it, S.shopMember));
+  const f = S.shopFilter === 'mine' ? 'all' : S.shopFilter;
+  const total = scoped.reduce((a, it) => a + num(it.price) * (num(it.qty) || 1), 0);
+  const done = scoped.filter((it) => it.done).length;
+  const groupToggle = S.shopMember === '__ALL__' ? `
+    <span class="v-sep"></span>
+    <button class="fchip ${S.shopGroupBy === 'member' ? 'on' : ''}" data-action="shop-groupby" data-v="member">👤 按成員分區</button>
+    <button class="fchip ${S.shopGroupBy === 'store' ? 'on' : ''}" data-action="shop-groupby" data-v="store">📍 按地點分區</button>` : '';
+  $('#shopFilter').innerHTML = [['todo', `未買 ${scoped.length - done}`], ['all', `全部 ${scoped.length}`], ['done', `已買 ${done}`]]
     .map(([k, l]) => `<button class="fchip ${f === k ? 'on' : ''}" data-action="shop-filter" data-v="${k}">${l}</button>`).join('')
-    + `<span class="shop-total">預算合共 <b>${yen(total)}</b> ${hkd(total)}</span>`;
-  const list = all.filter((it) => f === 'all' || (f === 'todo' && !it.done) || (f === 'done' && it.done) || (f === 'mine' && (it.who || '').includes(me.name || '§')));
+    + groupToggle
+    + `<span class="shop-total">${S.shopMember === '__ALL__' ? '全員' : esc(S.shopMember) + ' '}預算 <b>${yen(total)}</b> ${hkd(total)}</span>`;
+
+  const list = scoped.filter((it) => f === 'all' || (f === 'todo' && !it.done) || (f === 'done' && it.done));
+
+  if (S.shopMember === '__ALL__' && S.shopGroupBy === 'member') {
+    const sections = [];
+    const seen = new Set();
+    members.forEach((m) => {
+      const mItems = list.filter((it) => (it.who || '').trim() === m);
+      mItems.forEach((it) => seen.add(it.id));
+      if (mItems.length || f === 'all' || f === 'todo') sections.push({ name: m, items: mItems });
+    });
+    const rest = list.filter((it) => !seen.has(it.id));
+    if (rest.length) sections.push({ name: '', items: rest });
+    const nonEmpty = sections.filter((sec) => sec.items.length > 0);
+    const displaySecs = nonEmpty.length ? sections : sections.slice(0, members.length);
+
+    $('#shopList').innerHTML = displaySecs.length ? displaySecs.map((sec) => {
+      const sub = sec.items.reduce((a, it) => a + num(it.price) * (num(it.qty) || 1), 0);
+      const label = sec.name ? `<span class="avatar xs" style="background:${hashColor(sec.name)}">${esc(initial(sec.name))}</span> <b>${esc(sec.name)}${sec.name === me.name ? ' (我)' : ''}</b> 嘅購物清單` : '🤝 <b>共同 / 其他</b>';
+      return `<div class="group">
+        <div class="group-head row-head">
+          <div class="gh-title">${label} <small>${sec.items.length}件${sub ? ` · ${yen(sub)} ${hkd(sub)}` : ''}</small></div>
+          <button class="btn sm ghost" data-action="add-item" data-who="${esc(sec.name)}">＋ 加俾${sec.name ? esc(sec.name) : '共同'}</button>
+        </div>
+        ${sec.items.length
+          ? sec.items.sort((a, b) => (a.done - b.done) || ((a.createdAt || 0) - (b.createdAt || 0))).map((it) => renderShopItemRow(it, true)).join('')
+          : `<div class="empty-mini">仲未有想買嘅嘢，撳右邊「＋」或者拖圖片入上面就加到！</div>`}
+      </div>`;
+    }).join('') : `<div class="empty">冇嘢喺度 🛒</div>`;
+    return;
+  }
+
+  // 指定單一成員 或 按地點分區
   const groups = new Map();
   for (const it of list) {
     const st = S.stops.find((s) => s.id === it.stopId);
@@ -652,20 +818,14 @@ function renderShop() {
   }
   const sortKey = (g) => (g.st ? (g.st.dayId === 'pool' ? 'z' : String(dayIndex(g.st.dayId)).padStart(2, '0')) + String(g.st.order).padStart(10, '0') : 'zz');
   const arr = [...groups.values()].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  $('#shopList').innerHTML = arr.length ? arr.map((g) => `
+  const memberBanner = S.shopMember !== '__ALL__' && S.shopMember !== '__UNASSIGNED__'
+    ? `<div class="member-banner"><span><span class="avatar xs" style="background:${hashColor(S.shopMember)}">${esc(initial(S.shopMember))}</span> <b>${esc(S.shopMember)}</b> 嘅專屬購物清單</span><button class="btn sm primary" data-action="add-item" data-who="${esc(S.shopMember)}">＋ 新增俾 ${esc(S.shopMember)}</button></div>`
+    : '';
+  $('#shopList').innerHTML = memberBanner + (arr.length ? arr.map((g) => `
     <div class="group">
-      <div class="group-head">${g.st ? `${(CATS[g.st.category] || CATS.other).icon} <b>${esc(g.st.name)}</b> <small>${dayLabel(g.st.dayId)}</small>` : '📝 <b>未指定地點</b>'}</div>
-      ${g.items.sort((a, b) => (a.done - b.done) || ((a.createdAt || 0) - (b.createdAt || 0))).map((it) => `
-        <div class="item-row ${it.done ? 'done' : ''}">
-          <input type="checkbox" data-action="toggle-item" data-id="${it.id}" ${it.done ? 'checked' : ''}>
-          <div class="item-main" data-action="edit-item" data-id="${it.id}">
-            <div class="item-text">${esc(it.text)}${num(it.qty) > 1 ? ` <b>×${num(it.qty)}</b>` : ''}</div>
-            <div class="item-sub">${it.who ? `🙋 ${esc(it.who)}` : ''}${num(it.price) ? ` · ${yen(num(it.price))}` : ''}${it.note ? ` · ${esc(it.note)}` : ''}${it.done && it.doneBy ? ` · ✅ ${esc(it.doneBy)} 買咗` : ''}</div>
-          </div>
-          ${it.url ? `<a class="icon" href="${esc(it.url)}" target="_blank" rel="noopener">🔗</a>` : ''}
-          <button class="icon del" data-action="del-item" data-id="${it.id}">🗑️</button>
-        </div>`).join('')}
-    </div>`).join('') : `<div class="empty">冇嘢喺度 🛒<br>撳「＋ 新增」加入想買嘅嘢，或者喺行程地點撳「🛍️ 想買」。</div>`;
+      <div class="group-head">${g.st ? `${(CATS[g.st.category] || CATS.other).icon} <b>${esc(g.st.name)}</b> <small>${dayLabel(g.st.dayId)}</small>` : '📝 <b>未指定購買地點</b>'}</div>
+      ${g.items.sort((a, b) => (a.done - b.done) || ((a.createdAt || 0) - (b.createdAt || 0))).map((it) => renderShopItemRow(it, false)).join('')}
+    </div>`).join('') : `<div class="empty">呢個清單暫時未有項目 🛒<br>拖圖片入上面，或者撳「＋ 新增」加入想買嘅嘢！</div>`);
 }
 
 // =====================================================================
@@ -804,6 +964,95 @@ function renderPack() {
 function renderInfo() {
   $('#infoPanel').innerHTML = `
   <div class="info-grid">
+    <div class="info-card wide eq-card">
+      <h3>🌋 遇到地震 / 災害點算？（北海道冬季必讀急救包）</h3>
+      <div class="eq-grid">
+        <div class="eq-box">
+          <h4>🏠 室內 / 民宿 / 酒店</h4>
+          <ul>
+            <li><b>伏低・掩護・抓緊</b>：即刻躲入堅固枱底，用枕頭或袋保護頭頸。</li>
+            <li>遠離玻璃窗、電視、衣櫃同吊燈；<b>切勿急住搭𨋢或衝出街</b>。</li>
+            <li>搖晃停止後先微微打開房門（防門框變形被困），再確認酒店職員指示。</li>
+          </ul>
+        </div>
+        <div class="eq-box">
+          <h4>♨️ 浸溫泉中（洞爺湖 / 登別注意）</h4>
+          <ul>
+            <li>地板好滑，<b>千祈唔好急跑</b>！先蹲低用毛巾護住頭部，遠離大片玻璃幕牆。</li>
+            <li>停震後先著好鞋/拖鞋同厚衫（出面零下極易失溫），跟酒店職員疏散。</li>
+          </ul>
+        </div>
+        <div class="eq-box">
+          <h4>❄️ 戶外雪地 / 沿海地區</h4>
+          <ul>
+            <li>遠離招牌、電線桿同建築物外牆，特別提防<b>屋頂積雪與冰柱震落</b>！</li>
+            <li>若喺沿海（小樽、登別/室蘭海邊）收到<b>海嘯警報（津波警報）</b>，即刻往高地或堅固高層撤離。</li>
+          </ul>
+        </div>
+        <div class="eq-box">
+          <h4>🚆 搭 JR / 地鐵 / 巴士 & 震後通訊</h4>
+          <ul>
+            <li>車廂內緊握扶手護頭，<b>切勿強行開門跳落路軌</b>，跟從車長廣播。</li>
+            <li>震後電話語音易塞車，優先用 <b>WhatsApp / 文字訊息</b> 報平安；若啟動免費災害 Wi-Fi 可連 <code>00000JAPAN</code>（免密碼，勿登入銀行）。</li>
+            <li>停電時只收現金，隨身帶齊<b>護照 + 保暖外套 + 充電寶 + 日元現金</b>。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="eq-phrases">
+        <b>🗣️ 緊急日文短句：</b>
+        <span><code>助けて！(Tasukete!)</code> 救命</span>
+        <span><code>避難所はどこですか？(Hinanjo wa doko desu ka?)</code> 避難所喺邊？</span>
+        <span><code>病院に行きたいです (Byouin ni ikitai desu)</code> 我想去醫院</span>
+      </div>
+      <div class="eq-links">
+        <a class="btn danger-solid" href="https://www.data.jma.go.jp/multi/" target="_blank" rel="noopener">🌊 日本氣象廳：即時地震・海嘯警報 (繁中)</a>
+        <a class="btn primary" href="https://www.google.com/maps/search/?api=1&query=%E9%81%BF%E9%9B%A3%E5%A0%B4%E6%89%80" target="_blank" rel="noopener">🏃 Google Maps 搜附近避難場所</a>
+        <a class="btn" href="https://www.jnto.go.jp/safety-tips/eng/app.html" target="_blank" rel="noopener">📲 下載官方「Safety tips」地震速報 App</a>
+        <a class="btn" href="https://www3.nhk.or.jp/nhkworld/" target="_blank" rel="noopener">📺 NHK WORLD 即時新聞</a>
+      </div>
+      <p class="fine">💡 強烈建議出發前全員手機安裝免費官方 App：<b>Safety tips</b>（支援繁中，地震速報/海嘯/撤離指南）及 <b>特務機關 NERV 防災</b>。</p>
+    </div>
+
+    <div class="info-card wide">
+      <h3>🔗 北海道旅遊實用官方連結（交通停駛・航班・入境必查）</h3>
+      <div class="link-grid">
+        <a class="ulink" href="https://www3.jrhokkaido.co.jp/webunkou/index_en.html" target="_blank" rel="noopener">
+          <span>🚆</span><div><b>JR 北海道 即時運行狀態</b><small>大雪最易停駛/延誤，出門前必 Check</small></div>
+        </a>
+        <a class="ulink" href="https://www.jrhokkaido.co.jp/global/" target="_blank" rel="noopener">
+          <span>🎫</span><div><b>JR 北海道 官網（繁中）</b><small>路線圖、快速 Airport 與周遊券資訊</small></div>
+        </a>
+        <a class="ulink" href="https://www.donanbus.co.jp/" target="_blank" rel="noopener">
+          <span>🚌</span><div><b>道南巴士 官網</b><small>洞爺湖・登別溫泉・新千歲機場巴士動態</small></div>
+        </a>
+        <a class="ulink" href="https://www.new-chitose-airport.jp/tw/" target="_blank" rel="noopener">
+          <span>✈️</span><div><b>新千歲機場 官網（繁中）</b><small>即時航班起降、國內線美食手信地圖</small></div>
+        </a>
+        <a class="ulink" href="https://www.road-info-prvs.mlit.go.jp/" target="_blank" rel="noopener">
+          <span>🛣️</span><div><b>北海道道路與積雪實況 (MLIT)</b><small>查看封路、暴風雪與即時路面影像</small></div>
+        </a>
+        <a class="ulink" href="https://www.jma.go.jp/bosai/" target="_blank" rel="noopener">
+          <span>🌨️</span><div><b>日本氣象廳 防災氣象警報</b><small>暴風雪警報、降雪量與氣溫預報</small></div>
+        </a>
+        <a class="ulink" href="https://vjw.digital.go.jp/" target="_blank" rel="noopener">
+          <span>🛂</span><div><b>Visit Japan Web 入境登記</b><small>入境審查・海關申報・免稅 QR Code</small></div>
+        </a>
+        <a class="ulink" href="https://www.jnto.go.jp/safety-tips/eng/index.html" target="_blank" rel="noopener">
+          <span>🏥</span><div><b>JNTO 日本旅客緊急安全與就醫指南</b><small>24小時支援資訊、多語醫療機構查詢</small></div>
+        </a>
+      </div>
+    </div>
+
+    <div class="info-card">
+      <h3>🚨 緊急求助電話（手機點擊直撥）</h3>
+      <ul class="plain">
+        <li><a href="tel:110"><b>110</b></a> 警察（報案）</li>
+        <li><a href="tel:119"><b>119</b></a> 救護車 / 消防</li>
+        <li><a href="tel:05038162787"><b>050-3816-2787</b></a> JNTO 24小時旅客熱線（中/英）</li>
+        <li><a href="tel:+8521868"><b>+852 1868</b></a> 香港入境處「在外香港居民求助熱線」</li>
+        <li><a href="tel:+81570026571"><b>+81-570026571</b></a> 洞爺湖乃之風酒店</li>
+      </ul>
+    </div>
     <div class="info-card">
       <h3>💴 日元 ⇄ 港幣</h3>
       <div class="conv">
@@ -821,20 +1070,11 @@ function renderInfo() {
     </div>
     <div class="info-card">
       <h3>👫 同朋友 Online 一起編輯</h3>
-      <p>部署上網並設定 Firebase 後，將連結 send 俾朋友就可以即時一齊加地點、投票、留言、記帳：</p>
+      <p>將條 Link Send 俾朋友即可即時一齊改行程、插針標記、傳購物圖片同分帳：</p>
       <div class="share"><input id="shareUrl" readonly><button class="btn primary" data-action="copy-link">複製</button></div>
       <p class="fine" id="modeInfo"></p>
       <button class="btn primary" data-action="open-settings">⚙️ 雲端同步與地圖設定</button>
       <button class="btn" data-action="ask-name">👤 更改名稱</button>
-    </div>
-    <div class="info-card">
-      <h3>🚨 緊急電話</h3>
-      <ul class="plain">
-        <li><b>110</b> 警察</li>
-        <li><b>119</b> 救護車 / 消防</li>
-        <li><b>050-3816-2787</b> JNTO 訪日外國人熱線（24小時，中/英）</li>
-        <li><b>+852 1868</b> 香港入境處「在外香港居民求助熱線」</li>
-      </ul>
     </div>
     <div class="info-card wide">
       <h3>❄️ 冬天北海道遊客小貼士</h3>
@@ -943,7 +1183,7 @@ function renderMapLayer() {
   if (!Maps.isReady()) return;
   let points = [], segments = [];
   const merge = (p) => {
-    const ex = points.find((q) => Math.abs(q.lat - p.lat) < 0.00025 && Math.abs(q.lng - p.lng) < 0.00025);
+    const ex = points.find((q) => q.kind !== 'fav' && Math.abs(q.lat - p.lat) < 0.00025 && Math.abs(q.lng - p.lng) < 0.00025);
     if (ex) {
       ex.label = `${ex.label}·${p.label}`.replace(/^(.{0,9}).*$/, '$1');
       ex.title = `${ex.title} / ${p.title}`;
@@ -952,7 +1192,18 @@ function renderMapLayer() {
     }
     points.push(p);
   };
-  if (S.mapAll) {
+  const pushFavPins = (list) => {
+    list.filter(hasLL).forEach((p) => {
+      const t = FAV_TAGS[p.tag] || FAV_TAGS.love;
+      points.push({
+        kind: 'fav', lat: +p.lat, lng: +p.lng, label: t.icon, color: t.color,
+        title: `${t.icon} ${p.name}`, onClick: (m) => showFavInfo(p, m),
+      });
+    });
+  };
+  if (S.tab === 'favs' && !S.mapAll) {
+    pushFavPins(filteredFavs());
+  } else if (S.mapAll) {
     sortedDays().forEach((d, di) => {
       const list = dayStops(d.id).filter(hasLL);
       const col = DAY_COLORS[di % 8];
@@ -961,10 +1212,12 @@ function renderMapLayer() {
         if (i > 0) segments.push({ from: { lat: +list[i - 1].lat, lng: +list[i - 1].lng }, to: { lat: +s.lat, lng: +s.lng }, color: col, dashed: true, weight: 3 });
       });
     });
+    if (S.showFavsOnMap) pushFavPins(S.pins);
   } else if (S.tab === 'ideas') {
     const pool = S.stops.filter((s) => s.dayId === 'pool' && hasLL(s))
       .sort((a, b) => ((b.likes || []).length - (a.likes || []).length) || ((b.createdAt || 0) - (a.createdAt || 0)));
     pool.forEach((s, i) => merge({ lat: +s.lat, lng: +s.lng, label: `${i + 1}`, color: (CATS[s.category] || CATS.other).color, title: s.name, onClick: (m) => showStopInfo(s, m) }));
+    if (S.showFavsOnMap) pushFavPins(S.pins);
   } else {
     const day = curDay();
     const rows = day ? computeRows(day, dayStops(day.id)) : [];
@@ -976,8 +1229,9 @@ function renderMapLayer() {
       const g = r.seg;
       if (g && g.geo && !g.same) segments.push({ from: { lat: +g.from.lat, lng: +g.from.lng }, to: { lat: +s.lat, lng: +s.lng }, path: g.path, color: g.M.color, dashed: !g.path });
     });
+    if (S.showFavsOnMap) pushFavPins(S.pins);
   }
-  const sig = JSON.stringify([Maps.getEngine(), S.mapAll, S.tab === 'ideas', S.dayId, points.map((p) => [p.lat, p.lng, p.label, p.color, !!p.highlight]), segments.map((s) => [s.color, s.path?.length || 0, s.from.lat, s.to.lat])]);
+  const sig = JSON.stringify([Maps.getEngine(), S.mapAll, S.tab, S.dayId, S.showFavsOnMap, points.map((p) => [p.kind || '', p.lat, p.lng, p.label, p.color, !!p.highlight]), segments.map((s) => [s.color, s.path?.length || 0, s.from.lat, s.to.lat])]);
   Maps.draw({ points, segments, fit: S.fitNext, sig });
   S.fitNext = false;
   S._points = points;
@@ -986,14 +1240,42 @@ function renderMapLayer() {
 function renderMapSummary() {
   const el = $('#mapSummary');
   const nav = $('#mapNavBtn');
-  if (S.mapAll) { el.innerHTML = '🗾 全部 8 日路線總覽'; if (nav) nav.href = 'https://www.google.com/maps/@42.85,141.25,8z'; return; }
+  if (S.tab === 'favs' && !S.mapAll) {
+    const list = filteredFavs();
+    el.innerHTML = `⭐ 喜愛標記地圖 · ${list.length} 個地點`;
+    if (nav) nav.href = list[0] ? gPlace(list[0]) : 'https://www.google.com/maps/@42.85,141.25,8z';
+    return;
+  }
+  if (S.mapAll) { el.innerHTML = `🗾 全部 8 日路線${S.showFavsOnMap && S.pins.length ? ` + ⭐${S.pins.length}` : ''}`; if (nav) nav.href = 'https://www.google.com/maps/@42.85,141.25,8z'; return; }
   if (S.tab === 'ideas') { el.innerHTML = `💡 想去清單 · ${S.stops.filter((s) => s.dayId === 'pool').length} 個地點`; return; }
   const day = curDay(); if (!day) { el.innerHTML = ''; return; }
   const list = dayStops(day.id);
   const rows = S._rows || computeRows(day, list);
   const travel = rows.reduce((a, r) => a + (r.seg?.min || 0), 0);
-  el.innerHTML = `<b>D${dayIndex(day.id) + 1}</b> ${md(day.date)}（${wd(day.date)}）· ${rows.length}站${travel ? ` · 🚏 ${fmtDur(travel)}` : ''}${rows.length ? ` · ${fmtT(rows[0].depart)}→${fmtT(rows[rows.length - 1].depart)}` : ''}`;
+  el.innerHTML = `<b>D${dayIndex(day.id) + 1}</b> ${md(day.date)}（${wd(day.date)}）· ${rows.length}站${travel ? ` · 🚏 ${fmtDur(travel)}` : ''}${S.showFavsOnMap && S.pins.length ? ` · ⭐${S.pins.length}` : ''}`;
   if (nav) nav.href = gDay(list);
+}
+
+function showFavInfo(p, marker) {
+  const t = FAV_TAGS[p.tag] || FAV_TAGS.love;
+  const day = curDay();
+  const el = document.createElement('div');
+  el.className = 'iw';
+  el.innerHTML = `<div class="iw-title">${t.icon} ${esc(p.name)}</div>
+    <div class="iw-time">${t.label}${p.addedBy ? ` · ✍️ ${esc(p.addedBy)}` : ''}${(p.likes || []).length ? ` · 👍 ${p.likes.length}` : ''}</div>
+    ${p.address ? `<div class="iw-addr">${esc(p.address)}</div>` : ''}
+    ${p.note ? `<div class="iw-addr" style="color:var(--text)">${esc(p.note)}</div>` : ''}
+    <div class="iw-actions col">
+      <a class="iw-primary" href="${gFromHere(p, 'transit')}" target="_blank" rel="noopener">🚀 從我目前位置出發 (Google Maps)</a>
+      ${day ? `<button type="button" data-k="addday">📅 加入 ${esc(dayLabel(day.id))}</button>` : ''}
+      <div class="iw-row">
+        <a href="${gPlace(p)}" target="_blank" rel="noopener">🔍 睇評分/時間</a>
+        <button type="button" data-k="edit">✏️ 編輯</button>
+      </div>
+    </div>`;
+  el.querySelector('[data-k="addday"]')?.addEventListener('click', () => { Maps.closeInfo(); if (day) copyFavToDay(p.id, day.id); });
+  el.querySelector('[data-k="edit"]')?.addEventListener('click', () => { Maps.closeInfo(); editFavPin(p.id); });
+  Maps.openInfo(marker, el);
 }
 
 function showStopInfo(s, marker, row) {
@@ -1031,21 +1313,47 @@ function showAddLocationPopup(p) {
   el.className = 'iw';
   el.innerHTML = `<div class="iw-title">📍 ${esc(p.name)}</div>${p.address ? `<div class="iw-addr">${esc(p.address)}</div>` : ''}
     <div class="iw-actions col">
+      <button type="button" data-k="fav">⭐ 標註為地圖喜愛地點</button>
       ${day ? `<button type="button" data-k="day">➕ 加入 ${esc(dayLabel(day.id))}</button>` : ''}
       <button type="button" data-k="pool">💡 加入想去清單</button>
-      <a href="${gFromHere(p, 'transit')}" target="_blank" rel="noopener">🚀 Google Maps 導航去呢度</a>
-      <a href="${gPlace(p)}" target="_blank" rel="noopener">🔍 Google Maps 搜尋呢度</a>
+      <div class="iw-row">
+        <a href="${gFromHere(p, 'transit')}" target="_blank" rel="noopener">🚀 導航去</a>
+        <a href="${gPlace(p)}" target="_blank" rel="noopener">🔍 GMap 搜尋</a>
+      </div>
     </div>`;
   el.querySelectorAll('button').forEach((b) => b.onclick = async () => {
     Maps.closeInfo();
     const data = { ...p, category: guessCat(p.types, p.name), stayMin: 60 };
-    if (b.dataset.k === 'day') { if (S.tab !== 'plan') switchTab('plan'); await addStopToDay(data); }
+    if (b.dataset.k === 'fav') editFavPin(null, p);
+    else if (b.dataset.k === 'day') { if (S.tab !== 'plan') switchTab('plan'); await addStopToDay(data); }
     else await addIdea(data);
   });
   Maps.openInfo({ lat: p.lat, lng: p.lng }, el);
 }
 
+function toggleDropPin(force) {
+  S.dropPinMode = force !== undefined ? !!force : !S.dropPinMode;
+  $('#mapDropBanner')?.classList.toggle('hidden', !S.dropPinMode);
+  const btn = $('#dropPinBtn');
+  if (btn) {
+    btn.classList.toggle('active-drop', S.dropPinMode);
+    btn.textContent = S.dropPinMode ? '✕ 取消插針模式' : '📍 點擊地圖插針';
+  }
+  Maps.setDropMode(S.dropPinMode);
+  if (S.dropPinMode) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast('📍 請直接點擊上方地圖任何位置標註喜愛地點！', 3500);
+  }
+}
+
 async function onFreeMapClick({ lat, lng }) {
+  if (S.dropPinMode) {
+    toggleDropPin(false);
+    toast('📍 正在讀取位置…', 1500);
+    const p = await Maps.reverseGeocode(lat, lng);
+    editFavPin(null, p);
+    return;
+  }
   const loading = document.createElement('div');
   loading.className = 'iw';
   loading.innerHTML = '<div class="iw-title">📍 查詢呢個位置…</div>';
@@ -1191,6 +1499,193 @@ async function addIdea(p) {
   S.fitNext = true;
 }
 
+function guessFavTag(cat) {
+  if (cat === 'food') return 'food';
+  if (cat === 'cafe') return 'cafe';
+  if (cat === 'shop') return 'shop';
+  if (cat === 'onsen') return 'onsen';
+  return 'love';
+}
+
+async function addFavFromSearch(p) {
+  const tag = guessFavTag(p.category);
+  store.add('pins', {
+    name: p.name, address: p.address || '', lat: p.lat ?? null, lng: p.lng ?? null,
+    tag, note: '', addedBy: me.name || '匿名', likes: me.name ? [me.name] : [],
+  });
+  toast(`⭐ 已標記喺地圖：${p.name}`);
+  S.fitNext = true;
+  if (hasLL(p)) Maps.focus(p.lat, p.lng, 14);
+}
+
+function editFavPin(id, prePlace = null) {
+  const p = id ? S.pins.find((x) => x.id === id) : null;
+  const initTag = p?.tag || (prePlace ? guessFavTag(guessCat(prePlace.types, prePlace.name)) : 'love');
+  openForm({
+    title: p ? `✏️ 編輯標記：${p.name}` : '⭐ 標註喜愛 / 想去地點上地圖',
+    fields: [
+      { name: 'name', label: '地點名稱', value: p?.name ?? prePlace?.name ?? '', required: true, placeholder: '例如：湯咖哩 Suage+、秘境打卡位' },
+      { name: 'tag', label: '標記分類', type: 'select', value: initTag, options: Object.entries(FAV_TAGS).map(([k, t]) => ({ value: k, label: `${t.icon} ${t.label}` })), half: true },
+      { name: 'address', label: '地址 / 備註位置', value: p?.address ?? prePlace?.address ?? '', half: true },
+      { name: 'note', label: '📝 點解想去 / 必食推介', type: 'textarea', rows: 3, value: p?.note ?? '', placeholder: '營業時間、必點菜式、預約提示…' },
+      { name: 'relocate', label: '📍 重新搜尋定位（留空 = 保留目前位置）', value: '', placeholder: hasLL(p || prePlace) ? '座標已設定' : '輸入地點名搜尋座標' },
+    ],
+    danger: p ? { text: '🗑️ 刪除標記', onClick: () => { if (!confirm(`確定刪除標記「${p.name}」？`)) return false; store.remove('pins', id); toast('🗑️ 已刪除標記'); return true; } } : null,
+    onSubmit: async (v) => {
+      const data = { name: v.name.trim(), tag: v.tag, address: v.address.trim(), note: v.note };
+      if (!p && prePlace) { data.lat = prePlace.lat ?? null; data.lng = prePlace.lng ?? null; }
+      if (v.relocate.trim()) {
+        try {
+          const r = await Maps.searchText(v.relocate.trim());
+          if (r[0]) { data.lat = r[0].lat; data.lng = r[0].lng; if (!data.address) data.address = r[0].address; toast('📍 已更新位置：' + r[0].name); }
+          else toast('搵唔到呢個地點');
+        } catch (e) { toast('搜尋失敗：' + e.message); }
+      }
+      if (p) { store.update('pins', id, data); toast('✅ 已更新地圖標記'); }
+      else {
+        store.add('pins', { ...data, addedBy: me.name || '匿名', likes: me.name ? [me.name] : [] });
+        toast(`⭐ 已成功插針喺地圖：${data.name}`);
+        if (hasLL(data)) Maps.focus(data.lat, data.lng, 14);
+      }
+    },
+  });
+}
+
+function copyFavToDay(pinId, dayId) {
+  const p = S.pins.find((x) => x.id === pinId); if (!p) return;
+  const { order, prev } = appendInfo(dayId);
+  const t = FAV_TAGS[p.tag] || FAV_TAGS.love;
+  store.add('stops', {
+    dayId, order, name: p.name, address: p.address || '', lat: p.lat ?? null, lng: p.lng ?? null, placeId: '',
+    category: t.cat || 'sight', stayMin: 60, mode: prev ? defaultMode(prev, p) : 'walk', manualMin: '', fixedTime: '',
+    note: p.note || '', cost: '', url: '', addedBy: me.name || p.addedBy || '朋友', likes: [], comments: [],
+  });
+  toast(`📅 已將「${p.name}」加入 ${dayLabel(dayId)}（地圖收藏會繼續保留）`);
+}
+
+// =====================================================================
+//  圖片自動壓縮（免 Firebase Storage，直接同步到所有朋友手機）+ 燈箱預覽
+// =====================================================================
+function compressImageFile(file, maxSide = 720, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) { reject(new Error('請選擇圖片檔案')); return; }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('讀取圖片失敗'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('無法解析呢張圖片'));
+      img.onload = () => {
+        const encodeAt = (side, q) => {
+          let w = img.width, h = img.height;
+          if (w > side || h > side) {
+            if (w >= h) { h = Math.round(h * side / w); w = side; }
+            else { w = Math.round(w * side / h); h = side; }
+          }
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          return c.toDataURL('image/jpeg', q);
+        };
+        let out = encodeAt(maxSide, quality);
+        if (out.length > 220000) out = encodeAt(560, 0.56);
+        if (out.length > 350000) out = encodeAt(440, 0.45);
+        resolve(out);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function getDroppedImage(dt) {
+  if (!dt) return null;
+  if (dt.files?.length) {
+    const f = [...dt.files].find((x) => x.type.startsWith('image/'));
+    if (f) return f;
+  }
+  if (dt.items?.length) {
+    for (const it of dt.items) {
+      if (it.kind === 'file' && it.type.startsWith('image/')) return it.getAsFile();
+    }
+  }
+  return null;
+}
+
+function initShopDropZones() {
+  const dz = $('#shopDropZone'), fi = $('#shopQuickFile'), shopList = $('#shopList');
+  if (!dz || !fi) return;
+  const openWithImage = async (file) => {
+    try {
+      toast('🖼️ 壓縮圖片中…', 1500);
+      const dataUrl = await compressImageFile(file);
+      const baseName = (file.name || '').replace(/\.[^.]+$/, '').replace(/^(image|screenshot|img|pxl|dsc)[-_ \d]*$/i, '').trim();
+      const who = S.shopMember !== '__ALL__' && S.shopMember !== '__UNASSIGNED__' ? S.shopMember : (me.name || '');
+      editItem(null, '', { preImg: dataUrl, preName: baseName, preWho: who });
+    } catch (e) { toast('圖片處理失敗：' + e.message, 4000); }
+  };
+  dz.addEventListener('click', () => fi.click());
+  fi.addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) openWithImage(f); });
+  ['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('drag-over'); }));
+  ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, () => dz.classList.remove('drag-over')));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const f = getDroppedImage(e.dataTransfer);
+    if (f) openWithImage(f);
+    else toast('請拖曳圖片檔案（JPG / PNG / WebP）');
+  });
+
+  // 直接將圖片拖落任何現有購物項目行，即時配圖！
+  shopList.addEventListener('dragover', (e) => {
+    const row = e.target.closest('[data-drop-item]');
+    if (!row) return;
+    e.preventDefault();
+    shopList.querySelectorAll('.row-drag-over').forEach((x) => { if (x !== row) x.classList.remove('row-drag-over'); });
+    row.classList.add('row-drag-over');
+  });
+  shopList.addEventListener('dragleave', (e) => {
+    const row = e.target.closest('[data-drop-item]');
+    if (row && !row.contains(e.relatedTarget)) row.classList.remove('row-drag-over');
+  });
+  shopList.addEventListener('drop', async (e) => {
+    const row = e.target.closest('[data-drop-item]');
+    shopList.querySelectorAll('.row-drag-over').forEach((x) => x.classList.remove('row-drag-over'));
+    if (!row) return;
+    e.preventDefault();
+    const f = getDroppedImage(e.dataTransfer);
+    if (!f) return;
+    try {
+      const dataUrl = await compressImageFile(f);
+      store.update('items', row.dataset.dropItem, { img: dataUrl });
+      toast('🖼️ 已加入商品圖片並即時同步！');
+    } catch (err) { toast('圖片處理失敗：' + err.message, 4000); }
+  });
+
+  // 喺購物分頁直接按 Ctrl+V 貼上截圖亦會即時開啟新增！
+  document.addEventListener('paste', (e) => {
+    if (S.tab !== 'shop' || $('#modalRoot').children.length) return;
+    const f = getDroppedImage(e.clipboardData);
+    if (f) { e.preventDefault(); openWithImage(f); }
+  });
+}
+
+function initLightbox() {
+  const lb = $('#lightbox');
+  if (!lb) return;
+  const close = () => lb.classList.add('hidden');
+  lb.addEventListener('click', (e) => { if (e.target === lb || e.target.closest('.lb-close')) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !lb.classList.contains('hidden')) close(); });
+}
+
+function openLightbox(src, caption = '') {
+  const lb = $('#lightbox');
+  $('#lbImg').src = src;
+  $('#lbCap').textContent = caption;
+  lb.classList.remove('hidden');
+}
+
 // =====================================================================
 //  表單 / Modal
 // =====================================================================
@@ -1201,8 +1696,23 @@ function fieldHtml(f) {
   if (f.type === 'select') input = `<select id="${id}" name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value ?? '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
   else if (f.type === 'textarea') input = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${esc(f.value ?? '')}</textarea>`;
   else if (f.type === 'checks') input = `<div class="checks">${f.options.map((o) => `<label class="chk"><input type="checkbox" name="${f.name}" value="${esc(o.value)}" ${(f.value || []).includes(o.value) ? 'checked' : ''}><span>${esc(o.label)}</span></label>`).join('')}</div>`;
+  else if (f.type === 'image') input = `<div class="img-drop" data-img-field="${f.name}">
+    <input type="hidden" name="${f.name}" value="${esc(f.value ?? '')}">
+    <input type="file" accept="image/*" class="img-file hidden">
+    <div class="img-prev ${f.value ? '' : 'hidden'}">
+      <img src="${esc(f.value ?? '')}" alt="預覽">
+      <div class="img-prev-act"><span class="img-kb">${f.value ? '已附圖片' : ''}</span><button type="button" class="btn sm danger img-rm">🗑️ 移除</button></div>
+    </div>
+    <div class="img-empty ${f.value ? 'hidden' : ''}">
+      <span>🖼️ 將圖片直接拖入嚟、按 <code>Ctrl+V</code> 貼上截圖，或點擊揀相</span>
+    </div>
+  </div>`;
+  else if (f.type === 'member-input') input = `<div class="mem-input-wrap">
+    <input id="${id}" name="${f.name}" type="text" value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}" ${req}>
+    <div class="mem-quick">${(f.members || []).map((m) => `<button type="button" class="fchip sm" data-pick-member="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+  </div>`;
   else input = `<input id="${id}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}" ${f.type === 'number' ? 'inputmode="decimal" step="any"' : ''} ${req}>`;
-  return `<label class="field ${f.half ? 'half' : ''}" for="${id}"><span>${esc(f.label)}</span>${input}${f.help ? `<small>${esc(f.help)}</small>` : ''}</label>`;
+  return `<div class="field ${f.half ? 'half' : ''}"><label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<small>${esc(f.help)}</small>` : ''}</div>`;
 }
 
 function openForm({ title, intro, fields, submitText = '儲存', onSubmit, danger, extraBtn }) {
@@ -1218,9 +1728,56 @@ function openForm({ title, intro, fields, submitText = '儲存', onSubmit, dange
       <button type="button" class="btn ghost" data-close>取消</button>
       <button type="submit" class="btn primary">${esc(submitText)}</button>
     </div></form>`;
-  const close = () => { back.classList.add('out'); setTimeout(() => back.remove(), 150); document.removeEventListener('keydown', onKey); };
+  const close = () => {
+    back.classList.add('out'); setTimeout(() => back.remove(), 150);
+    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('paste', onPaste);
+  };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
+
+  // 綁定成員快捷按鈕
+  back.querySelectorAll('[data-pick-member]').forEach((b) => b.addEventListener('click', () => {
+    const inp = b.closest('.mem-input-wrap')?.querySelector('input');
+    if (inp) inp.value = b.dataset.pickMember;
+  }));
+
+  // 綁定圖片拖曳 / 點擊揀相 / Ctrl+V 貼上
+  const imgDrops = [...back.querySelectorAll('.img-drop')];
+  const applyFile = async (box, file) => {
+    const hid = box.querySelector('input[type=hidden]');
+    const prev = box.querySelector('.img-prev'), emp = box.querySelector('.img-empty');
+    const kb = box.querySelector('.img-kb');
+    try {
+      const dataUrl = await compressImageFile(file);
+      hid.value = dataUrl;
+      prev.querySelector('img').src = dataUrl;
+      kb.textContent = `✅ 約 ${Math.round(dataUrl.length * 0.75 / 1024)} KB（自動壓縮）`;
+      prev.classList.remove('hidden'); emp.classList.add('hidden');
+    } catch (err) { toast('圖片處理失敗：' + err.message, 4000); }
+  };
+  imgDrops.forEach((box) => {
+    const fi = box.querySelector('.img-file');
+    const hid = box.querySelector('input[type=hidden]');
+    const prev = box.querySelector('.img-prev'), emp = box.querySelector('.img-empty');
+    emp.addEventListener('click', () => fi.click());
+    prev.querySelector('img').addEventListener('click', () => fi.click());
+    box.querySelector('.img-rm').addEventListener('click', (e) => {
+      e.stopPropagation(); hid.value = ''; prev.querySelector('img').src = '';
+      prev.classList.add('hidden'); emp.classList.remove('hidden');
+    });
+    fi.addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) applyFile(box, f); });
+    ['dragenter', 'dragover'].forEach((ev) => box.addEventListener(ev, (e) => { e.preventDefault(); box.classList.add('drag-over'); }));
+    ['dragleave', 'drop'].forEach((ev) => box.addEventListener(ev, () => box.classList.remove('drag-over')));
+    box.addEventListener('drop', (e) => { e.preventDefault(); const f = getDroppedImage(e.dataTransfer); if (f) applyFile(box, f); });
+  });
+  const onPaste = (e) => {
+    if (!imgDrops.length) return;
+    const f = getDroppedImage(e.clipboardData);
+    if (f) { e.preventDefault(); applyFile(imgDrops[0], f); }
+  };
+  document.addEventListener('paste', onPaste);
+
   back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('[data-close]')) close(); });
   back.querySelector('[data-danger]')?.addEventListener('click', async () => { if (await danger.onClick()) close(); });
   const collect = () => {
@@ -1238,7 +1795,7 @@ function openForm({ title, intro, fields, submitText = '儲存', onSubmit, dange
     try { const r = await onSubmit(v); if (r !== false) close(); } finally { btn.disabled = false; }
   });
   $('#modalRoot').append(back);
-  setTimeout(() => back.querySelector('input:not([type=checkbox]),textarea,select')?.focus(), 50);
+  setTimeout(() => back.querySelector('input:not([type=checkbox]):not([type=hidden]):not([type=file]),textarea,select')?.focus(), 50);
 }
 
 const catOptions = () => Object.entries(CATS).map(([k, c]) => ({ value: k, label: `${c.icon} ${c.label}` }));
@@ -1365,25 +1922,45 @@ function stopOptions() {
   return opts;
 }
 
-function editItem(id, stopId) {
+function editItem(id, stopId, opts = {}) {
   if (!requireName()) return;
   const it = id ? S.items.find((x) => x.id === id) : null;
+  const defaultWho = it ? it.who : (opts.preWho !== undefined ? opts.preWho : (S.shopMember !== '__ALL__' && S.shopMember !== '__UNASSIGNED__' ? S.shopMember : me.name));
   openForm({
     title: it ? '✏️ 編輯想買' : '🛍️ 新增想買',
     fields: [
-      { name: 'text', label: '物品', value: it?.text, required: true, placeholder: '例如：白色戀人 36枚、Royce 生朱古力' },
+      { name: 'text', label: '物品名稱', value: it?.text ?? opts.preName ?? '', required: true, placeholder: '例如：白色戀人 36枚、Royce 生朱古力、EVE 止痛藥' },
+      { name: 'img', label: '🖼️ 商品參考圖片（可拖曳 / Ctrl+V 貼上 / 揀相）', type: 'image', value: it?.img ?? opts.preImg ?? '' },
+      { name: 'who', label: '🙋 邊個想要（屬於邊位成員嘅清單）', type: 'member-input', value: defaultWho, members: getShopMembers(), placeholder: '輸入名或撳下面快捷揀' },
       { name: 'qty', label: '數量', type: 'number', value: it?.qty ?? 1, half: true },
       { name: 'price', label: '單價 ¥（大約）', type: 'number', value: it?.price, half: true },
-      { name: 'who', label: '🙋 邊個想要', value: it?.who ?? me.name, half: true },
       { name: 'stopId', label: '📍 喺邊度買', type: 'select', options: stopOptions(), value: it?.stopId ?? stopId ?? '', half: true },
-      { name: 'url', label: '🔗 參考連結 / 圖片', value: it?.url, placeholder: 'https://' },
-      { name: 'note', label: '📝 備註', value: it?.note },
+      { name: 'url', label: '🔗 參考網頁連結', value: it?.url, half: true, placeholder: 'https://' },
+      { name: 'note', label: '📝 備註（顏色 / 尺碼 / 口味）', value: it?.note },
     ],
     danger: it ? { text: '🗑️ 刪除', onClick: () => { store.remove('items', id); return true; } } : null,
     onSubmit: (v) => {
-      const data = { ...v, qty: num(v.qty) || 1, price: v.price };
+      const data = { ...v, who: v.who.trim(), qty: num(v.qty) || 1, price: v.price };
       if (it) store.update('items', id, data);
       else { store.add('items', { ...data, done: false, addedBy: me.name }); toast('🛍️ 已加入購物清單'); }
+    },
+  });
+}
+
+function addShopMember() {
+  openForm({
+    title: '➕ 新開成員購物清單',
+    intro: '輸入成員名稱後，就會喺「🛍️ 購物」同「💸 分帳」同步多一個獨立分區！',
+    fields: [{ name: 'name', label: '成員名稱', placeholder: '例如：阿明、咩咩咩', required: true }],
+    submitText: '建立',
+    onSubmit: (v) => {
+      const name = v.name.trim();
+      if (!name) return false;
+      const cur = getMembers();
+      if (!cur.includes(name)) store.set('meta', 'members', { list: [...cur, name] });
+      S.shopMember = name;
+      toast(`✅ 已建立「${name}」嘅購物分區`);
+      renderShop();
     },
   });
 }
@@ -1525,10 +2102,11 @@ function openSettingsModal() {
 // =====================================================================
 function switchTab(tab) {
   S.tab = tab;
+  if (tab !== 'favs' && S.dropPinMode) toggleDropPin(false);
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + tab));
   S.fitNext = true;
-  if (tab === 'ideas' || tab === 'plan') S.mapAll = false;
+  if (tab === 'ideas' || tab === 'plan' || tab === 'favs') S.mapAll = false;
   $('#mapAllBtn').classList.toggle('on', S.mapAll);
   renderAll();
 }
@@ -1543,6 +2121,12 @@ function selectDay(id) {
 function bindEvents() {
   $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) switchTab(b.dataset.tab); });
   $('#meBtn').addEventListener('click', askName);
+  $('#mapFavBtn').addEventListener('click', () => {
+    S.showFavsOnMap = !S.showFavsOnMap;
+    $('#mapFavBtn').classList.toggle('on', S.showFavsOnMap);
+    toast(S.showFavsOnMap ? '⭐ 已於地圖顯示喜愛標記' : '已暫時隱藏地圖喜愛標記');
+    renderMapLayer();
+  });
   $('#mapAllBtn').addEventListener('click', () => { S.mapAll = !S.mapAll; S.fitNext = true; $('#mapAllBtn').classList.toggle('on', S.mapAll); renderMapLayer(); });
   $('#mapFitBtn').addEventListener('click', () => Maps.fitTo(S._points || []));
   $('#mapSizeBtn').addEventListener('click', () => {
@@ -1590,9 +2174,30 @@ function bindEvents() {
       if (s && hasLL(s)) { Maps.focus(s.lat, s.lng); window.scrollTo({ top: 0, behavior: 'smooth' }); }
     },
     'seg-time': (el) => editSegTime(el.dataset.id),
-    'add-item': (el) => editItem(null, el.dataset.stop || ''),
+    'add-item': (el) => editItem(null, el.dataset.stop || '', el.dataset.who !== undefined ? { preWho: el.dataset.who } : {}),
     'edit-item': (el) => editItem(el.dataset.id),
     'del-item': (el) => { if (confirm('刪除呢件？')) store.remove('items', el.dataset.id); },
+    'preview-img': (el) => {
+      const it = S.items.find((x) => x.id === el.dataset.id);
+      if (it?.img) openLightbox(it.img, `${it.text}${num(it.price) ? ' · ' + yen(num(it.price)) : ''}${it.note ? ' · ' + it.note : ''}`);
+    },
+    'shop-member': (el) => { S.shopMember = el.dataset.v; renderShop(); },
+    'shop-groupby': (el) => { S.shopGroupBy = el.dataset.v; renderShop(); },
+    'add-shop-member': () => addShopMember(),
+    'toggle-drop-pin': () => toggleDropPin(),
+    'fav-filter': (el) => { S.favFilter = el.dataset.v; S.fitNext = true; renderFavs(); renderMapLayer(); },
+    'fav-who': (el) => { S.favWho = el.dataset.v; S.fitNext = true; renderFavs(); renderMapLayer(); },
+    'focus-fav': (el) => {
+      const p = S.pins.find((x) => x.id === el.dataset.id);
+      if (p && hasLL(p)) { Maps.focus(p.lat, p.lng, 15); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    },
+    'edit-fav': (el) => editFavPin(el.dataset.id),
+    'del-fav': (el) => { const p = S.pins.find((x) => x.id === el.dataset.id); if (p && confirm(`確定刪除標記「${p.name}」？`)) { store.remove('pins', p.id); toast('🗑️ 已刪除標記'); } },
+    'like-fav': (el) => {
+      if (!requireName()) return;
+      const p = S.pins.find((x) => x.id === el.dataset.id); if (!p) return;
+      store.arrayToggle('pins', p.id, 'likes', me.name, !(p.likes || []).includes(me.name));
+    },
     'like': (el) => {
       if (!requireName()) return;
       const s = S.stops.find((x) => x.id === el.dataset.id); if (!s) return;
@@ -1621,7 +2226,7 @@ function bindEvents() {
     'cv': (el) => { $('#cvJpy').value = el.dataset.v; $('#cvJpy').dispatchEvent(new Event('input')); },
     'backup': () => {
       const data = { tripId, exportedAt: new Date().toISOString() };
-      ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'meta'].forEach((c) => (data[c] = S[c]));
+      ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'pins', 'meta'].forEach((c) => (data[c] = S[c]));
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       a.download = `hokkaido-trip-backup-${tokyoNow().date}.json`; a.click();
@@ -1632,6 +2237,7 @@ function bindEvents() {
   const changes = {
     'seg-mode': (el) => store.update('stops', el.dataset.id, { mode: el.value, manualMin: '' }),
     'move-idea': (el) => { if (el.value) moveToDay(el.dataset.id, el.value); },
+    'copy-fav-day': (el) => { if (el.value) { copyFavToDay(el.dataset.id, el.value); el.value = ''; } },
     'toggle-item': (el) => store.update('items', el.dataset.id, { done: el.checked, doneBy: el.checked ? (me.name || '') : '' }),
     'toggle-check': (el) => {
       if (!me.name) { el.checked = !el.checked; askName(); return; }

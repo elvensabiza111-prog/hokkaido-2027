@@ -4,7 +4,7 @@
 // =====================================================================
 import { CONFIG } from './config.js';
 
-export const COLLECTIONS = ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'presence', 'meta'];
+export const COLLECTIONS = ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'pins', 'presence', 'meta'];
 const FB_VER = '10.12.2';
 
 export const uid = () =>
@@ -85,7 +85,7 @@ async function createFirebaseStore(tripId, fbConfig) {
     },
     async importAll(payload) {
       const ops = [];
-      for (const c of ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'meta']) {
+      for (const c of ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'pins', 'meta']) {
         if (!Array.isArray(payload[c])) continue;
         const existing = await fs.getDocs(col(c));
         existing.forEach((d) => ops.push((b) => b.delete(d.ref)));
@@ -169,7 +169,7 @@ function createLocalStore(tripId) {
     },
     async importAll(payload) {
       data ||= { __seeded: true };
-      for (const c of ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'meta']) {
+      for (const c of ['days', 'stops', 'items', 'bookings', 'expenses', 'checklist', 'pins', 'meta']) {
         if (!Array.isArray(payload[c])) continue;
         data[c] = {};
         payload[c].forEach((doc) => {
